@@ -216,11 +216,13 @@ func readMPI(data []byte) (value, rest []byte, err error) {
 // marks it critical, and its data.
 const (
 	subpacketTypeMask = 0x7F
+	subpacketCritical = 0x80
 )
 
 type subpacket struct {
-	kind byte
-	data []byte
+	kind     byte
+	critical bool
+	data     []byte
 }
 
 // readSubpackets splits a subpacket area into its subpackets.
@@ -237,7 +239,11 @@ func readSubpackets(data []byte) ([]subpacket, error) {
 			return nil, fmt.Errorf("%w: malformed subpacket", ErrPacket)
 		}
 
-		out = append(out, subpacket{kind: rest[0] & subpacketTypeMask, data: rest[1:length]})
+		out = append(out, subpacket{
+			kind:     rest[0] & subpacketTypeMask,
+			critical: rest[0]&subpacketCritical != 0,
+			data:     rest[1:length],
+		})
 		data = rest[length:]
 	}
 

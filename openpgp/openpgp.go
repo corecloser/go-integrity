@@ -14,7 +14,9 @@
 //	err = keys.Signed(content, signature)
 //
 // Keys of RSA and Ed25519 are read, version 4, with a SHA-2 digest. The pin
-// is the whole of the trust: no expiry, no revocation, no web of trust.
+// is the whole of the trust: no expiry of a key or of a signature, no
+// revocation, no web of trust. What a signer marked critical and this does
+// not act on, an expiry among them, refuses its signature.
 package openpgp
 
 import (

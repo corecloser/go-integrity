@@ -479,3 +479,62 @@ func TestAKeyThatIsNotReadDoesNotRefuseItsBlock(t *testing.T) {
 	_, err = publisher.Keys(armored("PUBLIC KEY BLOCK", slices.Concat(framed(tagPublicKey, laterVersion), uid)))
 	refused(t, err, false, "version")
 }
+
+// TestACriticalSubpacketNothingActsOnRefusesItsSignature: what a signer
+// marks critical is its word that the signature means nothing to who cannot
+// act on it, and nothing here acts on more than who signed. Whoever serves
+// the signature can add one where nothing is signed, and gains a refusal.
+func TestACriticalSubpacketNothingActsOnRefusesItsSignature(t *testing.T) {
+	t.Parallel()
+
+	signs := openpgptest.New(t)
+	content := []byte("what the publisher released")
+	keys := pinned(t, signs, signs.KeyBlock())
+	signature := firstBody(t, unarmored(t, signs.Sign(content)))
+
+	// A signature's body: four octets, the hashed subpackets behind their
+	// length, then the unhashed ones behind theirs, which is where one more
+	// goes.
+	unhashedAt := 6 + int(signature[4])<<8 + int(signature[5])
+	unhashed := int(signature[unhashedAt])<<8 + int(signature[unhashedAt+1])
+
+	with := func(subpacket ...byte) []byte {
+		length := unhashed + len(subpacket)
+
+		return framed(tagSignature, slices.Concat(
+			signature[:unhashedAt],
+			[]byte{byte(length >> 8), byte(length)},
+			signature[unhashedAt+2:unhashedAt+2+unhashed],
+			subpacket,
+			signature[unhashedAt+2+unhashed:],
+		))
+	}
+
+	const (
+		creationTime = 2
+		private      = 100
+		critical     = 0x80
+	)
+
+	for name, served := range map[string][]byte{
+		"nothing more":                    with(),
+		"a private subpacket":             with(2, private, 1),
+		"when it was made, critical":      with(5, creationTime|critical, 0, 0, 0x0E, 0x10),
+		"a private subpacket of no data":  with(1, private),
+		"a private one that says 100|128": with(2, private, private|critical),
+	} {
+		if err := keys.Signed(integrity.Bytes(content), served); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	for name, served := range map[string][]byte{
+		"a private subpacket, critical":          with(2, private|critical, 1),
+		"an expiry, critical":                    with(5, 3|critical, 0, 0, 0x0E, 0x10),
+		"a critical one after one that is not":   with(2, private, 1, 2, private|critical, 1),
+		"a critical subpacket of no data at all": with(1, private|critical),
+	} {
+		refused(t, keys.Signed(integrity.Bytes(content), served), false, "critical subpacket")
+		t.Log(name)
+	}
+}
