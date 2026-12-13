@@ -81,9 +81,33 @@ a verification depends on is in its arguments.
 | Package | The pin | The signature |
 | --- | --- | --- |
 | `minisign` | the public key as minisign prints it, Ed25519 or SLH-DSA | the `.minisig` or `.minisig2` file |
+| `openpgp` | the whole fingerprint of the key that signs, RSA or Ed25519 | detached, armored or not, or within a clearsigned message |
 
-A program's tests need a publisher that signs. `minisign/minisigntest` is one:
-it gives out its pin and its signatures, and never its key.
+An OpenPGP publisher serves its key too, and the key block is read between
+the pin and the signature, so that each call is about one served part:
+
+```go
+publisher, err := openpgp.ParsePublisher(fingerprint)
+// ...
+keys, err := publisher.Keys(block) // refused: no key block, or not the key pinned
+// ...
+err = keys.Signed(content, signature)
+text, err := keys.Clearsigned(message) // text is what the signature covers
+```
+
+A block that does not hold the key pinned is refused where it is read, as
+`openpgp.ErrNoKey`: the block's doing, where every other refusal is the
+signature's, and before any content is fetched.
+
+What is served may be anything, and costs its reader no more than the
+publisher's own would. The key pinned is the one key a signature is checked
+with: a block may hold any other beside it, of kinds this does not read too,
+and none is used. A signature file holds 256 signatures at most, and the
+content is hashed once for each digest they name, not once for each.
+
+A program's tests need a publisher that signs. `minisign/minisigntest` and
+`openpgp/openpgptest` each make one: it gives out its pin and its signatures,
+and never its key.
 
 ## Developing
 
