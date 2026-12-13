@@ -159,3 +159,54 @@ func TestADatedSignatureIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestACertificateWhoseKeyIsNotForSignaturesDidNotSign: a certificate may say
+// what its key is for. One that says so, and not signatures, signed nothing,
+// content or timestamp. One that does not say may sign.
+func TestACertificateWhoseKeyIsNotForSignaturesDidNotSign(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]cmstest.Options{
+		"signatures":              {KeyUsage: x509.KeyUsageDigitalSignature},
+		"commitment to content":   {KeyUsage: x509.KeyUsageContentCommitment},
+		"signatures among others": {KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment},
+		"nothing it says":         {NoKeyUsage: true},
+	} {
+		held(t, name, test, nil)
+	}
+
+	for name, test := range map[string]cmstest.Options{
+		"the encipherment of keys":    {KeyUsage: x509.KeyUsageKeyEncipherment},
+		"the signing of certificates": {KeyUsage: x509.KeyUsageCertSign},
+		"nothing, as it says":         {EmptyKeyUsage: true},
+	} {
+		held(t, name, test, cms.ErrChain)
+	}
+}
+
+// held asks whether a certificate whose key is for what the options say
+// signs, content and a timestamp.
+func held(t *testing.T, name string, opts cmstest.Options, want error) {
+	t.Helper()
+
+	signer := chain(t, opts)
+
+	_, err := cms.Verify(
+		cms.Bytes(content), sign(t, signer, cmstest.SignOptions{}), nil, cms.Fingerprint(signer.Root), time.Now(),
+	)
+	if !errors.Is(err, want) {
+		t.Errorf("content signed with a key for %s: got %v, want %v", name, err, want)
+	}
+
+	signer = expired(t)
+	opts.Timestamping = true
+	authority := chain(t, opts)
+
+	_, err = cms.VerifyDated(
+		cms.Bytes(content), stamped(t, signer, authority, cmstest.StampOptions{}), nil,
+		cms.Fingerprint(signer.Root), cms.Authority{Fingerprint: cms.Fingerprint(authority.Root)}, time.Now(),
+	)
+	if !errors.Is(err, want) {
+		t.Errorf("a timestamp signed with a key for %s: got %v, want %v", name, err, want)
+	}
+}

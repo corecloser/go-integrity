@@ -170,6 +170,7 @@ var (
 	oidECDSAWithSHA384   = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 3}
 	oidECDSAWithSHA512   = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 4}
 	oidECPublicKey       = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
+	oidKeyUsage          = asn1.ObjectIdentifier{2, 5, 29, 15}
 )
 
 // The ASN.1 shapes of RFC 5652, as encoding/asn1 reads them.
@@ -476,6 +477,10 @@ func signedBy(
 		return nil, nil, err
 	}
 
+	if !signs(signer) {
+		return nil, nil, fmt.Errorf("%w: the signer's certificate says its key is not for signatures", ErrChain)
+	}
+
 	algorithm, hash, err := signatureAlgorithm(info)
 	if err != nil {
 		return nil, nil, err
@@ -573,6 +578,18 @@ func findSigner(info signerInfo, certs []*x509.Certificate) (*x509.Certificate, 
 	}
 
 	return nil, fmt.Errorf("%w: no carried certificate has the signer's issuer and serial", ErrChain)
+}
+
+// signs tells whether a certificate's key may sign: one that says what its
+// key is for says signatures (RFC 5280, 4.2.1.3), which x509 does not ask of
+// a chain's leaf, and one that does not say may. The extension is asked for,
+// not the usage read from it: one with no bit set reads as none at all.
+func signs(cert *x509.Certificate) bool {
+	says := slices.ContainsFunc(cert.Extensions, func(extension pkix.Extension) bool {
+		return extension.Id.Equal(oidKeyUsage)
+	})
+
+	return !says || cert.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) != 0
 }
 
 // signatureAlgorithm maps the SignerInfo's algorithm identifiers to what

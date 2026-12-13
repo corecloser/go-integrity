@@ -59,6 +59,13 @@ type Options struct {
 	NotCritical bool
 	// Besides are the usages an authority's leaf has besides timestamping.
 	Besides []asn1.ObjectIdentifier
+	// KeyUsage is what the leaf says its key is for, when not signatures.
+	KeyUsage x509.KeyUsage
+	// NoKeyUsage leaves the leaf without a word on what its key is for.
+	NoKeyUsage bool
+	// EmptyKeyUsage has the leaf say that its key is for nothing: the
+	// extension with no bit set, which the standard forbids.
+	EmptyKeyUsage bool
 }
 
 // NewChain makes a fresh chain.
@@ -123,36 +130,9 @@ func NewChain(opts Options) (*Chain, error) {
 		return nil, err
 	}
 
-	subject := opts.Subject
-	if subject.CommonName == "" {
-		subject = pkix.Name{CommonName: "Test Signer", Organization: []string{testOrganization}}
-	}
-
-	notAfter := opts.NotAfter
-	if notAfter.IsZero() {
-		notAfter = now.Add(365 * 24 * time.Hour)
-	}
-
-	leafTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(3),
-		Subject:      subject,
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		SubjectKeyId: []byte{3, 3, 3, 3},
-	}
-
-	if !opts.NoCodeSigning {
-		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}
-	}
-
-	if opts.Timestamping {
-		leafTemplate.ExtKeyUsage = nil
-
-		leafTemplate.ExtraExtensions, err = authorityUsage(opts)
-		if err != nil {
-			return nil, err
-		}
+	leafTemplate, err := leafOf(opts, now)
+	if err != nil {
+		return nil, err
 	}
 
 	leaf, err := issue(leafTemplate, intermediate, leafKey.Public(), intermediateKey)
@@ -202,6 +182,54 @@ func (c *Chain) Colleague(subject pkix.Name) (*Chain, error) {
 
 func selfSigned(template *x509.Certificate, key *ecdsa.PrivateKey) (*x509.Certificate, error) {
 	return issue(template, template, key.Public(), key)
+}
+
+// leafOf is the certificate a chain's leaf is issued from, as the options
+// shape it.
+func leafOf(opts Options, now time.Time) (*x509.Certificate, error) {
+	subject := opts.Subject
+	if subject.CommonName == "" {
+		subject = pkix.Name{CommonName: "Test Signer", Organization: []string{testOrganization}}
+	}
+
+	notAfter := opts.NotAfter
+	if notAfter.IsZero() {
+		notAfter = now.Add(365 * 24 * time.Hour)
+	}
+
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(3),
+		Subject:      subject,
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		SubjectKeyId: []byte{3, 3, 3, 3},
+	}
+
+	if opts.KeyUsage != 0 || opts.NoKeyUsage || opts.EmptyKeyUsage {
+		leafTemplate.KeyUsage = opts.KeyUsage
+	}
+
+	if !opts.NoCodeSigning {
+		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}
+	}
+
+	if opts.Timestamping {
+		usage, err := authorityUsage(opts)
+		if err != nil {
+			return nil, err
+		}
+
+		leafTemplate.ExtKeyUsage, leafTemplate.ExtraExtensions = nil, usage
+	}
+
+	if opts.EmptyKeyUsage {
+		// A BIT STRING of no bits: the standard library writes no such one.
+		leafTemplate.ExtraExtensions = append(leafTemplate.ExtraExtensions,
+			pkix.Extension{Id: oidKeyUsage, Critical: true, Value: []byte{asn1.TagBitString, 1, 0}})
+	}
+
+	return leafTemplate, nil
 }
 
 // authorityUsage is an authority's extended key usage, written by hand: the
@@ -282,6 +310,7 @@ var (
 	oidAttrSigningCert   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
 	oidAttrSigningCertV2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
 	oidTestPolicy        = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
+	oidKeyUsage          = asn1.ObjectIdentifier{2, 5, 29, 15}
 	oidExtKeyUsage       = asn1.ObjectIdentifier{2, 5, 29, 37}
 	oidTimeStamping      = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 8}
 )
