@@ -18,7 +18,10 @@ import (
 	"time"
 
 	"github.com/forkcloser/go-integrity"
+	"github.com/forkcloser/go-integrity/cms"
 	"github.com/forkcloser/go-integrity/cms/cmstest"
+	wire "github.com/forkcloser/go-integrity/internal/cms"
+	signer "github.com/forkcloser/go-integrity/internal/cms/cmstest"
 )
 
 // What a publisher serves is not the publisher's until verified, and may be
@@ -394,5 +397,150 @@ func TestASignatureIsDatedBySoManyTimestampsOfOneSignerEach(t *testing.T) {
 		},
 	} {
 		refused(t, name, publisher.Signed(content, timestamps(t, dated, change), now), "timestamp")
+	}
+}
+
+// holder is a certificate holder under an authority, and colleague another
+// under the same one: each signs content, and none gives its key.
+func holder(tb testing.TB, subject pkix.Name) *signer.Chain {
+	tb.Helper()
+
+	chain, err := signer.NewChain(signer.Options{Subject: subject})
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return chain
+}
+
+func colleague(tb testing.TB, of *signer.Chain, subject pkix.Name) *signer.Chain {
+	tb.Helper()
+
+	chain, err := of.Colleague(subject)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return chain
+}
+
+// signedBy is the signature of a holder over content.
+func signedBy(tb testing.TB, chain *signer.Chain, content []byte) []byte {
+	tb.Helper()
+
+	signature, err := chain.Sign(content, signer.SignOptions{})
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return signature
+}
+
+// together is one signature with the signers of several, and the
+// certificates each carried.
+func together(tb testing.TB, first []byte, more ...[]byte) []byte {
+	tb.Helper()
+
+	var others signedData
+
+	for _, signature := range more {
+		reshaped(tb, signature, func(signed *signedData) {
+			others.SignerInfos = append(others.SignerInfos, signed.SignerInfos...)
+			others.Certificates.Bytes = slices.Concat(others.Certificates.Bytes, signed.Certificates.Bytes)
+		})
+	}
+
+	return reshaped(tb, first, func(signed *signedData) {
+		signed.SignerInfos = append(signed.SignerInfos, others.SignerInfos...)
+		signed.Certificates = within(0, slices.Concat(signed.Certificates.Bytes, others.Certificates.Bytes))
+	})
+}
+
+// TestThePublishersSignatureIsTakenWhereverItComesAmongSeveral: a file two
+// customers of one authority signed is each one's, to who pins each, and
+// nobody else's.
+func TestThePublishersSignatureIsTakenWhereverItComesAmongSeveral(t *testing.T) {
+	t.Parallel()
+
+	content := []byte("what the publisher released")
+	now := time.Now()
+
+	releases := holder(t, pkix.Name{CommonName: "Releases", Organization: []string{"Publisher Ltd"}})
+	nightlies := colleague(t, releases, pkix.Name{CommonName: "Nightlies", Organization: []string{"Publisher Ltd"}})
+	partner := colleague(t, releases, pkix.Name{CommonName: "Releases", Organization: []string{"Partner Ltd"}})
+
+	pin := func(commonName, organization string) cms.Pin {
+		return cms.Pin{Root: wire.Fingerprint(releases.Root), CommonName: commonName, Organization: organization}
+	}
+
+	all := together(t, signedBy(t, releases, content), signedBy(t, nightlies, content), signedBy(t, partner, content))
+	other := together(t, signedBy(t, releases, []byte("another release")), signedBy(t, nightlies, content))
+
+	// Whichever of them the encoding writes first, each is found.
+	for _, whose := range []cms.Pin{
+		pin("Releases", "Publisher Ltd"),
+		pin("Nightlies", "Publisher Ltd"),
+		pin("Releases", "Partner Ltd"),
+	} {
+		asked := 0
+		if err := pinned(t, whose).Signed(pieces(content, &asked), all, now); err != nil || asked != 1 {
+			t.Errorf(
+				"%s (%s), one of three signers: %v, content read %d times",
+				whose.CommonName,
+				whose.Organization,
+				err,
+				asked,
+			)
+		}
+	}
+
+	// A name none of them bears, and the name of one whose signature is of
+	// other content: the refusal says whose the signatures that hold are.
+	refused(t, "a name none of three signers bears",
+		pinned(t, pin("Nightlies", "Partner Ltd")).Signed(integrity.Bytes(content), all, now),
+		"CN=Releases,O=Publisher Ltd", "CN=Nightlies,O=Publisher Ltd", "CN=Releases,O=Partner Ltd")
+	refused(t, "the one of two signers whose signature is of other content",
+		pinned(t, pin("Releases", "Publisher Ltd")).Signed(integrity.Bytes(content), other, now),
+		"CN=Nightlies,O=Publisher Ltd")
+
+	if err := pinned(t, pin("Nightlies", "Publisher Ltd")).Signed(integrity.Bytes(content), other, now); err != nil {
+		t.Errorf("the one of two signers whose signature is of the content: %v", err)
+	}
+}
+
+// TestACertificateOfTwoCommonNamesIsNobodys: a certificate bears one common
+// name. One that bears two is not the holder of either, whichever comes
+// last, which is the one a reader of the last would take.
+func TestACertificateOfTwoCommonNamesIsNobodys(t *testing.T) {
+	t.Parallel()
+
+	content := []byte("what the publisher released")
+	now := time.Now()
+	commonName := asn1.ObjectIdentifier{2, 5, 4, 3}
+	organization := asn1.ObjectIdentifier{2, 5, 4, 10}
+
+	for name, names := range map[string][]string{
+		"the one pinned last":  {"Someone", "Releases"},
+		"the one pinned first": {"Releases", "Someone"},
+		"the one pinned twice": {"Releases", "Releases"},
+	} {
+		chain := holder(t, pkix.Name{CommonName: "Releases", ExtraNames: []pkix.AttributeTypeAndValue{
+			{Type: organization, Value: "Publisher Ltd"},
+			{Type: commonName, Value: names[0]},
+			{Type: commonName, Value: names[1]},
+		}})
+		publisher := pinned(t, cms.Pin{
+			Root:         wire.Fingerprint(chain.Root),
+			CommonName:   "Releases",
+			Organization: "Publisher Ltd",
+		})
+
+		refused(
+			t,
+			name,
+			publisher.Signed(integrity.Bytes(content), signedBy(t, chain, content), now),
+			names[0],
+			names[1],
+		)
 	}
 }

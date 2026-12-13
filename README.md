@@ -82,7 +82,7 @@ a verification depends on is in its arguments.
 | --- | --- | --- |
 | `minisign` | the public key as minisign prints it, Ed25519 or SLH-DSA | the `.minisig` or `.minisig2` file |
 | `openpgp` | the whole fingerprint of the key that signs, RSA or Ed25519 | detached, armored or not, or within a clearsigned message |
-| `cms` | the SHA-256 of an authority's root certificate, and the publisher's name under it | detached CMS (PKCS#7), by a code-signing certificate |
+| `cms` | the SHA-256 of an authority's root certificate, and the publisher's name under it | detached CMS (PKCS#7) in DER, by a code-signing certificate |
 
 An OpenPGP publisher serves its key too, and the key block is read between
 the pin and the signature, so that each call is about one served part:

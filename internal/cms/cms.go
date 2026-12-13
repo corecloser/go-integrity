@@ -224,7 +224,38 @@ func Verify(
 	rootFingerprint string,
 	now time.Time,
 ) (Verified, error) {
-	return verifyAt(content, signature, roots, rootFingerprint, nil, now)
+	return VerifyHeldBy(content, signature, roots, rootFingerprint, nil, nil, now)
+}
+
+// Holder says whether a signer's certificate is the one its caller takes,
+// and why when it is not.
+type Holder func(signer *x509.Certificate) error
+
+// VerifyHeldBy checks what [Verify] does, or [VerifyDated] when an authority
+// is given, and that holder takes the signer's certificate, when one is
+// given. A signature several signed is verified when one of them is taken,
+// wherever it comes among the others.
+func VerifyHeldBy(
+	content Content,
+	signature []byte,
+	roots []*x509.Certificate,
+	rootFingerprint string,
+	holder Holder,
+	authority *Authority,
+	now time.Time,
+) (Verified, error) {
+	var dated *dating
+
+	if authority != nil {
+		pin, err := parseFingerprint(authority.Fingerprint)
+		if err != nil {
+			return Verified{}, err
+		}
+
+		dated = &dating{roots: authority.Roots, pin: pin}
+	}
+
+	return verifyAt(content, signature, roots, rootFingerprint, holder, dated, now)
 }
 
 // VerifyDated checks what [Verify] does, but for the time: the signer's
@@ -240,20 +271,16 @@ func VerifyDated(
 	authority Authority,
 	now time.Time,
 ) (Verified, error) {
-	pin, err := parseFingerprint(authority.Fingerprint)
-	if err != nil {
-		return Verified{}, err
-	}
-
-	return verifyAt(content, signature, roots, rootFingerprint, &dating{roots: authority.Roots, pin: pin}, now)
+	return VerifyHeldBy(content, signature, roots, rootFingerprint, nil, &authority, now)
 }
 
-// verifyAt is [Verify], or [VerifyDated] when dated says who dates.
+// verifyAt is [VerifyHeldBy], with who dates read.
 func verifyAt(
 	content Content,
 	signature []byte,
 	roots []*x509.Certificate,
 	rootFingerprint string,
+	holder Holder,
 	dated *dating,
 	now time.Time,
 ) (Verified, error) {
@@ -286,6 +313,10 @@ func verifyAt(
 
 	for _, info := range signed.SignerInfos {
 		verified, err := verifySigner(info, whole, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
+		if err == nil && holder != nil {
+			err = holder(verified.Signer)
+		}
+
 		if err == nil {
 			return verified, nil
 		}

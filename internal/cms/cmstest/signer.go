@@ -27,6 +27,8 @@ const (
 	rsaKeyBits         = 2048
 	testOrganization   = "Test"
 	longFormLengthMask = 0x7f
+	// serials is how many serial numbers a colleague's is drawn from.
+	serials = 1 << 62
 )
 
 // Chain is a root, an intermediate and a leaf, with the leaf's key.
@@ -36,6 +38,8 @@ type Chain struct {
 	Leaf         *x509.Certificate
 	key          crypto.Signer
 	rsa          bool
+	// issuer is the intermediate's key, which issues a colleague's leaf.
+	issuer crypto.Signer
 }
 
 // Options shape the chain.
@@ -147,7 +151,44 @@ func NewChain(opts Options) (*Chain, error) {
 		return nil, err
 	}
 
-	return &Chain{Root: root, Intermediate: intermediate, Leaf: leaf, key: leafKey, rsa: opts.RSA}, nil
+	return &Chain{
+		Root:         root,
+		Intermediate: intermediate,
+		Leaf:         leaf,
+		key:          leafKey,
+		rsa:          opts.RSA,
+		issuer:       intermediateKey,
+	}, nil
+}
+
+// Colleague is another customer of the chain's authority: the same root and
+// intermediate, and a code-signing leaf of its own under a subject, with a
+// key of its own.
+func (c *Chain) Colleague(subject pkix.Name) (*Chain, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("leaf key: %w", err)
+	}
+
+	serial, err := rand.Int(rand.Reader, big.NewInt(serials))
+	if err != nil {
+		return nil, fmt.Errorf("serial number: %w", err)
+	}
+
+	leaf, err := issue(&x509.Certificate{
+		SerialNumber: serial.Add(serial, big.NewInt(4)),
+		Subject:      subject,
+		NotBefore:    c.Leaf.NotBefore,
+		NotAfter:     c.Leaf.NotAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		SubjectKeyId: serial.Bytes(),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+	}, c.Intermediate, key.Public(), c.issuer)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Chain{Root: c.Root, Intermediate: c.Intermediate, Leaf: leaf, key: key, issuer: c.issuer}, nil
 }
 
 func selfSigned(template *x509.Certificate, key *ecdsa.PrivateKey) (*x509.Certificate, error) {

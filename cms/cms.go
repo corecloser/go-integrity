@@ -22,6 +22,8 @@ package cms
 
 import (
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"errors"
 	"fmt"
 	"io"
@@ -38,9 +40,12 @@ var (
 	errNoPublisher = errors.New("cms: no publisher is pinned")
 	errNoTime      = errors.New("cms: no time is given to hold the certificate to")
 	errName        = errors.New("cms: a pin names the publisher by common name and organization, both")
-	errAnother     = errors.New("cms: signed by the certificate")
+	errAnother     = errors.New("signed by the certificate")
 	errRoot        = errors.New("cms: not the SHA-256 of a root certificate, 64 hexadecimal digits")
 )
+
+//nolint:gochecknoglobals // an immutable identifier.
+var oidCommonName = asn1.ObjectIdentifier{2, 5, 4, 3}
 
 // Pin is who a program pins.
 type Pin struct {
@@ -110,8 +115,10 @@ func (p Publisher) Roots(served []byte) (Publisher, error) {
 }
 
 // Signed reports whether signature, a detached CMS signature as the
-// publisher serves it, is over content by a code-signing certificate that
-// bears the name pinned and chains to the root pinned.
+// publisher serves it, in DER, is over content by a code-signing certificate
+// that bears the name pinned and chains to the root pinned. One of several
+// signers is enough, wherever it comes among them. A certificate bears the
+// name when it has one common name and one organization, those pinned.
 //
 // The certificate is held to now, the present as the caller gives it. When
 // the pin names a timestamp authority, it is held to the time that authority
@@ -141,31 +148,54 @@ func (p Publisher) Signed(content integrity.Content, signature []byte, now time.
 		return err
 	}
 
-	var (
-		verified wire.Verified
-		err      error
-	)
+	var authority *wire.Authority
 
-	if p.pin.TimestampRoot == "" {
-		verified, err = wire.Verify(reading, signature, p.served, p.pin.Root, now)
-	} else {
-		authority := wire.Authority{Roots: p.served, Fingerprint: p.pin.TimestampRoot}
-		verified, err = wire.VerifyDated(reading, signature, p.served, p.pin.Root, authority, now)
+	if p.pin.TimestampRoot != "" {
+		authority = &wire.Authority{Roots: p.served, Fingerprint: p.pin.TimestampRoot}
 	}
+
+	_, err := wire.VerifyHeldBy(reading, signature, p.served, p.pin.Root, p.named, authority, now)
 
 	switch {
 	case err == nil:
+		return nil
 	case unread != nil:
 		return fmt.Errorf("cms: reading the content: %w", unread)
 	default:
 		return refusal.Of(fmt.Errorf("cms: %w", err))
 	}
+}
 
-	subject := verified.Signer.Subject
-	if subject.CommonName != p.pin.CommonName || !slices.Equal(subject.Organization, []string{p.pin.Organization}) {
-		return refusal.Of(fmt.Errorf("%w of %q (%q), not of %q (%q)", errAnother,
-			subject.CommonName, strings.Join(subject.Organization, ", "), p.pin.CommonName, p.pin.Organization))
+// named refuses a certificate that does not bear the name pinned: one common
+// name, the one pinned, and the one organization pinned.
+func (p Publisher) named(signer *x509.Certificate) error {
+	subject := signer.Subject
+	names := 0
+
+	// CommonName is the last of them: a certificate of two would pass under
+	// the second, whatever the first says.
+	for _, attr := range subject.Names {
+		if attr.Type.Equal(oidCommonName) {
+			names++
+		}
+	}
+
+	if names != 1 || subject.CommonName != p.pin.CommonName ||
+		!slices.Equal(subject.Organization, []string{p.pin.Organization}) {
+		return fmt.Errorf("%w of %q, not of %q (%q)", errAnother, whole(signer), p.pin.CommonName, p.pin.Organization)
 	}
 
 	return nil
+}
+
+// whole is a certificate's subject with every name it bears: pkix.Name
+// writes one of each kind.
+func whole(signer *x509.Certificate) string {
+	var names pkix.RDNSequence
+
+	if _, err := asn1.Unmarshal(signer.RawSubject, &names); err != nil {
+		return signer.Subject.String()
+	}
+
+	return names.String()
 }
