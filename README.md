@@ -105,6 +105,10 @@ with: a block may hold any other beside it, of kinds this does not read too,
 and none is used. A signature file holds 256 signatures at most, and the
 content is hashed once for each digest they name, not once for each.
 
+The pin is the whole of the trust: no key's expiry is read, and no
+signature's. A signature whose signer marked critical something this does
+not act on, its expiry say, is refused rather than taken without it.
+
 A program's tests need a publisher that signs. `minisign/minisigntest` and
 `openpgp/openpgptest` each make one: it gives out its pin and its signatures,
 and never its key.

@@ -50,6 +50,7 @@ const (
 	subpacketIssuerKeyID = 16
 	// subpacketPrivate is a type left to private use, which no reader knows.
 	subpacketPrivate           = 100
+	subpacketCritical          = 0x80
 	subpacketIssuerFingerprint = 33
 
 	rsaBits         = 2048
@@ -186,7 +187,7 @@ func ClearsignBy(text string, hash crypto.Hash, signers ...*Signer) ([]byte, err
 	var packets []byte
 
 	for _, signer := range signers {
-		sig, err := signer.sign([]byte(strings.Join(canonical, "\r\n")), sigTypeText, hash, hashID, 0)
+		sig, err := signer.sign([]byte(strings.Join(canonical, "\r\n")), sigTypeText, hash, hashID, Detached{})
 		if err != nil {
 			return nil, err
 		}
@@ -214,6 +215,9 @@ type Detached struct {
 	// Bulk adds a hashed subpacket of that many octets of data, of a type
 	// nothing reads: a notation as long as its signer likes.
 	Bulk int
+	// Hashed and Unhashed are subpackets added to each area, each made by
+	// [Subpacket].
+	Hashed, Unhashed []byte
 }
 
 // SignDetached signs data as a binary document, the detached signature an
@@ -224,7 +228,7 @@ func (s *Signer) SignDetached(data []byte, hash crypto.Hash, shape Detached) ([]
 		return nil, fmt.Errorf("%w: %v", errNoHashNumber, hash)
 	}
 
-	sig, err := s.sign(data, sigTypeBinary, hash, hashID, shape.Bulk)
+	sig, err := s.sign(data, sigTypeBinary, hash, hashID, shape)
 	if err != nil {
 		return nil, err
 	}
@@ -242,19 +246,22 @@ func (s *Signer) SignDetached(data []byte, hash crypto.Hash, shape Detached) ([]
 }
 
 // sign builds a v4 signature packet body of the given type over data.
-func (s *Signer) sign(data []byte, sigType byte, hash crypto.Hash, hashID byte, bulk int) ([]byte, error) {
+func (s *Signer) sign(data []byte, sigType byte, hash crypto.Hash, hashID byte, shape Detached) ([]byte, error) {
 	fingerprint, err := hex.DecodeString(s.Fingerprint())
 	if err != nil {
 		return nil, fmt.Errorf("decoding the fingerprint: %w", err)
 	}
 
-	hashed := subpacket(subpacketCreation, binary.BigEndian.AppendUint32(nil, s.created))
-	hashed = append(hashed, subpacket(subpacketIssuerFingerprint, append([]byte{version4}, fingerprint...))...)
-	unhashed := subpacket(subpacketIssuerKeyID, fingerprint[len(fingerprint)-keyIDLen:])
+	hashed := Subpacket(subpacketCreation, false, binary.BigEndian.AppendUint32(nil, s.created))
+	hashed = append(hashed, Subpacket(subpacketIssuerFingerprint, false, append([]byte{version4}, fingerprint...))...)
+	unhashed := Subpacket(subpacketIssuerKeyID, false, fingerprint[len(fingerprint)-keyIDLen:])
 
-	if bulk > 0 {
-		hashed = append(hashed, subpacket(subpacketPrivate, make([]byte, bulk))...)
+	if shape.Bulk > 0 {
+		hashed = append(hashed, Subpacket(subpacketPrivate, false, make([]byte, shape.Bulk))...)
 	}
+
+	hashed = append(hashed, shape.Hashed...)
+	unhashed = append(unhashed, shape.Unhashed...)
 
 	header := append([]byte{version4, sigType, s.algorithm(), hashID}, twoOctets(len(hashed))...)
 	header = append(header, hashed...)
@@ -346,8 +353,13 @@ func oldPacket(tag byte, body []byte) []byte {
 	return append(append([]byte{oldHeader | tag<<oldTagShift | oldLengthTwo}, twoOctets(len(body))...), body...)
 }
 
-// subpacket frames a subpacket: its length covers the type octet.
-func subpacket(kind byte, data []byte) []byte {
+// Subpacket is a signature subpacket of a type, with its data, that its
+// signer marks critical or does not. Its length covers the type octet.
+func Subpacket(kind byte, critical bool, data []byte) []byte {
+	if critical {
+		kind |= subpacketCritical
+	}
+
 	return append(append(subpacketLength(1+len(data)), kind), data...)
 }
 

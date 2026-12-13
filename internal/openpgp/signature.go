@@ -34,6 +34,7 @@ const (
 // Subpackets this verifier reads (RFC 4880 §5.2.3.1; issuer fingerprint
 // from RFC 9580).
 const (
+	subpacketCreationTime      = 2
 	subpacketIssuerKeyID       = 16
 	subpacketIssuerFingerprint = 33
 )
@@ -109,7 +110,7 @@ func parseSignature(body []byte) (signature, error) {
 	// The issuer is a hint the verification proves or disproves, so the
 	// unhashed area's word is as good as the hashed area's here.
 	for _, area := range [][]byte{hashed, unhashed} {
-		if err := sig.readIssuer(area); err != nil {
+		if err := sig.readSubpackets(area); err != nil {
 			return signature{}, err
 		}
 	}
@@ -131,9 +132,13 @@ func lengthPrefixed(data []byte) (area, rest []byte, err error) {
 	return data[twoOctets : twoOctets+length], data[twoOctets+length:], nil
 }
 
-// readIssuer takes the issuer fingerprint and key ID out of a subpacket
-// area, keeping the first of each seen.
-func (s *signature) readIssuer(area []byte) error {
+// readSubpackets takes the issuer fingerprint and key ID out of a subpacket
+// area, keeping the first of each seen, and refuses the area when its signer
+// marked critical a subpacket this does nothing with: its signer's word is
+// that the signature means nothing to who cannot act on it (RFC 4880
+// §5.2.3.1). When the signature was made is acted on by nothing here, and is
+// the one such subpacket passed over: a signer is told to mark it critical.
+func (s *signature) readSubpackets(area []byte) error {
 	subpackets, err := readSubpackets(area)
 	if err != nil {
 		return err
@@ -149,8 +154,11 @@ func (s *signature) readIssuer(area []byte) error {
 			if s.issuerKeyID == "" && len(sub.data) == keyIDLen {
 				s.issuerKeyID = strings.ToUpper(hex.EncodeToString(sub.data))
 			}
+		case subpacketCreationTime:
 		default:
-			// Not read.
+			if sub.critical {
+				return fmt.Errorf("%w: a critical subpacket of type %d", ErrUnsupported, sub.kind)
+			}
 		}
 	}
 
