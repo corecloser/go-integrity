@@ -583,8 +583,26 @@ func signatureAlgorithm(info signerInfo) (x509.SignatureAlgorithm, crypto.Hash, 
 		return x509.UnknownSignatureAlgorithm, 0, err
 	}
 
-	sig := info.SignatureAlgorithm.Algorithm
+	algorithm, signed, err := signedUnder(info.SignatureAlgorithm.Algorithm, hash)
+	if err != nil {
+		return x509.UnknownSignatureAlgorithm, 0, err
+	}
 
+	// What is signed is digested as the content is, under the digest
+	// algorithm (RFC 5652, 5.4): a signature algorithm that names another
+	// hash leaves two readers with two digests.
+	if signed != hash {
+		return x509.UnknownSignatureAlgorithm, 0, fmt.Errorf(
+			"%w: the signature algorithm's hash, %s, is not the digest algorithm's, %s", ErrShape, signed, hash,
+		)
+	}
+
+	return algorithm, hash, nil
+}
+
+// signedUnder is what x509 verifies a signature algorithm with, and the hash
+// it signs: the one it names, or the digest's when it names the key alone.
+func signedUnder(sig asn1.ObjectIdentifier, hash crypto.Hash) (x509.SignatureAlgorithm, crypto.Hash, error) {
 	switch {
 	case sig.Equal(oidSHA256WithRSA):
 		return x509.SHA256WithRSA, crypto.SHA256, nil

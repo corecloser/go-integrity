@@ -544,3 +544,27 @@ func TestACertificateOfTwoCommonNamesIsNobodys(t *testing.T) {
 		)
 	}
 }
+
+// TestASignatureOfTwoHashesIsRefused: a signer names the hash of its digest,
+// and its signature algorithm may name one too. The first is signed by
+// nothing, so whoever serves the signature can write another there: two
+// readers, each going by one of the two, would not read the same signature.
+func TestASignatureOfTwoHashesIsRefused(t *testing.T) {
+	t.Parallel()
+
+	signs := cmstest.New(t, "Releases", "Publisher Ltd")
+	content := []byte("what the publisher released")
+	publisher := pinned(t, signs.Pin())
+	now := time.Now()
+
+	sha384 := encoded(t, pkix.AlgorithmIdentifier{
+		Algorithm: asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 2}, Parameters: asn1.NullRawValue,
+	})
+
+	served := reshaped(t, signs.Sign(content), func(signed *signedData) {
+		signed.SignerInfos[0].DigestAlgorithm = asn1.RawValue{FullBytes: sha384}
+	})
+
+	refused(t, "a digest under SHA-384 signed under SHA-256",
+		publisher.Signed(integrity.Bytes(content), served, now), "SHA-384")
+}
