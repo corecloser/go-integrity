@@ -82,6 +82,7 @@ a verification depends on is in its arguments.
 | --- | --- | --- |
 | `minisign` | the public key as minisign prints it, Ed25519 or SLH-DSA | the `.minisig` or `.minisig2` file |
 | `openpgp` | the whole fingerprint of the key that signs, RSA or Ed25519 | detached, armored or not, or within a clearsigned message |
+| `cms` | the SHA-256 of an authority's root certificate, and the publisher's name under it | detached CMS (PKCS#7), by a code-signing certificate |
 
 An OpenPGP publisher serves its key too, and the key block is read between
 the pin and the signature, so that each call is about one served part:
@@ -109,9 +110,29 @@ The pin is the whole of the trust: no key's expiry is read, and no
 signature's. A signature whose signer marked critical something this does
 not act on, its expiry say, is refused rather than taken without it.
 
-A program's tests need a publisher that signs. `minisign/minisigntest` and
-`openpgp/openpgptest` each make one: it gives out its pin and its signatures,
-and never its key.
+A certificate authority's root vouches for every customer it sold a
+certificate to, so a CMS pin is the root and the publisher's name as its
+certificate writes it. The time the certificate is held to is the caller's to
+give:
+
+```go
+publisher, err := cms.ParsePublisher(cms.Pin{
+    Root: root, CommonName: "Releases", Organization: "Publisher Ltd",
+})
+// ...
+publisher, err = publisher.Roots(served) // when the signature does not carry its root
+// ...
+err = publisher.Signed(content, signature, time.Now())
+```
+
+A certificate lasts a year or three, and what it signed is used for longer.
+A pin that names a timestamp authority too, `TimestampRoot`, holds the
+certificate to the time that authority says the signature was made, and
+refuses a signature it did not date.
+
+A program's tests need a publisher that signs. `minisign/minisigntest`,
+`openpgp/openpgptest` and `cms/cmstest` each make one: it gives out its pin
+and its signatures, and never its key.
 
 ## Developing
 
