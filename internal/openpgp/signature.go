@@ -1,6 +1,7 @@
 package openpgp
 
 import (
+	"cmp"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -9,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"strings"
 )
 
@@ -202,8 +204,12 @@ func (s *signature) trailer() []byte {
 
 // signer finds, among the keys the signature names (every key when it
 // names none), the one it verifies against over data.
-func (s *signature) signer(keys []Key, data Content) (Fingerprint, error) {
-	err := ErrNoKey
+func (s *signature) signer(keys []Key, data *hashed) (Fingerprint, error) {
+	err := fmt.Errorf(
+		"%w, %s",
+		ErrNoKey,
+		cmp.Or(s.issuerFingerprint, s.issuerKeyID, "whom the signature does not name"),
+	)
 
 	for _, key := range keys {
 		if !s.names(key) {
@@ -218,10 +224,71 @@ func (s *signature) signer(keys []Key, data Content) (Fingerprint, error) {
 	return "", err
 }
 
-// verify checks the signature over data with key.
-func (s *signature) verify(key Key, data Content) error {
-	if key.public == nil || !sameFamily(key.algorithm, s.pubAlg) {
+// hashed is what is signed, as the state of each digest a signature names
+// once all of it is written: a signature adds its own trailer to a copy.
+// What is signed is so read once for a digest, however many signatures there
+// are and however many keys each is tried against; their number is the
+// sender's to choose, and what is signed may be any size.
+type hashed struct {
+	data   Content
+	states map[crypto.Hash]hash.Cloner
+	// unread is the error of data, kept: what failed once is not read again.
+	unread error
+}
+
+// digest is the digest of what is signed followed by a trailer.
+func (h *hashed) digest(hashID crypto.Hash, trailer []byte) ([]byte, error) {
+	if h.unread != nil {
+		return nil, h.unread
+	}
+
+	state, written := h.states[hashID]
+	if !written {
+		fresh, cloned := hashID.New().(hash.Cloner)
+		if !cloned {
+			return nil, fmt.Errorf("%w: a digest whose state is not copied, %v", ErrUnsupported, hashID)
+		}
+
+		if err := h.data(fresh); err != nil {
+			h.unread = fmt.Errorf("reading what is signed: %w", err)
+
+			return nil, h.unread
+		}
+
+		if h.states == nil {
+			h.states = map[crypto.Hash]hash.Cloner{}
+		}
+
+		h.states[hashID], state = fresh, fresh
+	}
+
+	summed, err := state.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+
+	_, _ = summed.Write(trailer)
+
+	return summed.Sum(nil), nil
+}
+
+// carried is why key cannot have made the signature, when it cannot: it is
+// a key this does not read, or of another algorithm than the signature's.
+func (s *signature) carried(key Key) error {
+	switch {
+	case key.unread != nil:
+		return fmt.Errorf("key %s: %w", key.Fingerprint, key.unread)
+	case key.public == nil || !sameFamily(key.algorithm, s.pubAlg):
 		return fmt.Errorf("%w: key algorithm %d, signature algorithm %d", ErrUnsupported, key.algorithm, s.pubAlg)
+	default:
+		return nil
+	}
+}
+
+// verify checks the signature over data with key.
+func (s *signature) verify(key Key, data *hashed) error {
+	if err := s.carried(key); err != nil {
+		return err
 	}
 
 	hashID, err := s.hash()
@@ -229,13 +296,10 @@ func (s *signature) verify(key Key, data Content) error {
 		return err
 	}
 
-	hasher := hashID.New()
-	if err := data(hasher); err != nil {
-		return fmt.Errorf("reading what is signed: %w", err)
+	digest, err := data.digest(hashID, s.trailer())
+	if err != nil {
+		return err
 	}
-
-	_, _ = hasher.Write(s.trailer())
-	digest := hasher.Sum(nil)
 
 	if digest[0] != s.left16[0] || digest[1] != s.left16[1] {
 		return fmt.Errorf("%w: digest does not match", ErrSignature)

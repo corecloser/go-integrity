@@ -128,7 +128,7 @@ func readNewFormat(tag byte, data []byte) (packet, []byte, error) {
 			return packet{}, nil, err
 		}
 
-		if len(rest) < length.octets {
+		if length.octets < 0 || len(rest) < length.octets {
 			return packet{}, nil, fmt.Errorf(errTruncatedBody, ErrPacket)
 		}
 
@@ -179,9 +179,10 @@ func readNewLength(data []byte) (bodyLength, []byte, error) {
 	}
 }
 
-// take cuts a body of the given length off data.
+// take cuts a body of the given length off data. A length of four octets is
+// negative where an int is 32 bits.
 func take(tag byte, data []byte, length int) (packet, []byte, error) {
-	if len(data) < length {
+	if length < 0 || len(data) < length {
 		return packet{}, nil, fmt.Errorf(errTruncatedBody, ErrPacket)
 	}
 
@@ -227,18 +228,42 @@ func readSubpackets(data []byte) ([]subpacket, error) {
 	var out []subpacket
 
 	for len(data) > 0 {
-		length, rest, err := readNewLength(data)
+		length, rest, err := readSubpacketLength(data)
 		if err != nil {
 			return nil, err
 		}
 
-		if length.partial || length.octets == 0 || len(rest) < length.octets {
+		if length <= 0 || len(rest) < length {
 			return nil, fmt.Errorf("%w: malformed subpacket", ErrPacket)
 		}
 
-		out = append(out, subpacket{kind: rest[0] & subpacketTypeMask, data: rest[1:length.octets]})
-		data = rest[length.octets:]
+		out = append(out, subpacket{kind: rest[0] & subpacketTypeMask, data: rest[1:length]})
+		data = rest[length:]
 	}
 
 	return out, nil
+}
+
+// readSubpacketLength reads a subpacket's length (RFC 4880 §5.2.3.1): one
+// octet, two, or five. It is not a packet's: there is no partial length, and
+// a first octet up to 254 opens a length of two.
+func readSubpacketLength(data []byte) (int, []byte, error) {
+	first := int(data[0])
+
+	switch {
+	case first <= newLengthOneMax:
+		return first, data[1:], nil
+	case first <= newLengthPartialMax:
+		if len(data) < twoOctets {
+			return 0, nil, fmt.Errorf(errTruncatedLength, ErrPacket)
+		}
+
+		return (first-newLengthTwoBase)<<newLengthTwoShift + int(data[1]) + newLengthTwoBase, data[twoOctets:], nil
+	default:
+		if len(data) < 1+fourOctets {
+			return 0, nil, fmt.Errorf(errTruncatedLength, ErrPacket)
+		}
+
+		return int(binary.BigEndian.Uint32(data[1 : 1+fourOctets])), data[1+fourOctets:], nil
+	}
 }

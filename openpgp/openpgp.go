@@ -29,9 +29,9 @@ import (
 	"github.com/forkcloser/go-integrity/internal/refusal"
 )
 
-// ErrNoKey is the refusal that is the key block's doing and not the
-// signature's: the block served does not hold the key pinned, and no key it
-// does hold signed. It is an [integrity.ErrRefused] as every refusal is.
+// ErrNoKey is the refusal that is the key block's doing and not a
+// signature's: the block served does not hold the key pinned. It is an
+// [integrity.ErrRefused] as every refusal is.
 var ErrNoKey = errors.New("openpgp: the key block does not hold the key pinned")
 
 var (
@@ -56,17 +56,19 @@ func ParsePublisher(fingerprint string) (Publisher, error) {
 	return Publisher{fingerprint: wire.Fingerprint(strings.ToUpper(fingerprint))}, nil
 }
 
-// Keys is a publisher with the key block it serves: what a signature is
-// checked against. The zero value is nobody's, and nothing is signed by it.
+// Keys is a publisher with its key, as the block it serves holds it: what a
+// signature is checked against. The zero value is nobody's, and nothing is
+// signed by it.
 type Keys struct {
-	fingerprint wire.Fingerprint
-	pinned, all []wire.Key
+	// pinned is the one key a signature is checked with. No other key of a
+	// block is: what a verification costs is then the publisher's key's to
+	// say, and not whoever served the block's.
+	pinned []wire.Key
 }
 
 // Keys reads block, the armored public key block as the publisher serves it,
-// and refuses what is not one. A block that does not hold the key pinned is
-// read all the same: what it holds tells who did sign, and the refusal, an
-// [ErrNoKey], comes with the signature.
+// and refuses what is not one, and, as an [ErrNoKey], one that does not hold
+// the key pinned: before any content is fetched.
 func (p Publisher) Keys(block []byte) (Keys, error) {
 	if p.fingerprint == "" {
 		return Keys{}, refusal.Of(errNoPublisher)
@@ -77,11 +79,12 @@ func (p Publisher) Keys(block []byte) (Keys, error) {
 		return Keys{}, refusal.Of(err)
 	}
 
-	pinned := slices.DeleteFunc(slices.Clone(all), func(key wire.Key) bool {
-		return key.Fingerprint != p.fingerprint
-	})
+	at := slices.IndexFunc(all, func(key wire.Key) bool { return key.Fingerprint == p.fingerprint })
+	if at < 0 {
+		return Keys{}, refusal.Of(fmt.Errorf("%w, %s", ErrNoKey, p.fingerprint))
+	}
 
-	return Keys{fingerprint: p.fingerprint, pinned: pinned, all: all}, nil
+	return Keys{pinned: all[at : at+1 : at+1]}, nil
 }
 
 // Signed reports whether signature, a detached signature as the publisher
@@ -90,35 +93,25 @@ func (p Publisher) Keys(block []byte) (Keys, error) {
 // when it is, an error that is [integrity.ErrRefused] when it is not, and
 // the content's own error when the content could not be read.
 func (k Keys) Signed(content integrity.Content, signature []byte) error {
-	if k.fingerprint == "" {
+	if len(k.pinned) == 0 {
 		return refusal.Of(errNoPublisher)
 	}
 
 	var unread error
 
-	reading := func(into io.Writer) error {
-		err := content(into)
-		if err != nil {
-			unread = err
-		}
+	_, err := wire.VerifyDetached(func(into io.Writer) error {
+		unread = content(into)
 
-		return err
-	}
-
-	_, err := wire.VerifyDetached(reading, signature, k.pinned)
-	if err == nil {
-		return nil
-	}
-
-	other, otherErr := wire.VerifyDetached(reading, signature, k.all)
+		return unread
+	}, signature, k.pinned)
 
 	switch {
+	case err == nil:
+		return nil
 	case unread != nil:
 		return fmt.Errorf("openpgp: reading the content: %w", unread)
-	case otherErr == nil:
-		return k.another(other)
 	default:
-		return k.refused(err)
+		return refusal.Of(err)
 	}
 }
 
@@ -129,33 +122,14 @@ func (k Keys) Signed(content integrity.Content, signature []byte) error {
 // caller may read. One of several signatures is enough. The error is an
 // [integrity.ErrRefused] when the message is not the publisher's.
 func (k Keys) Clearsigned(message []byte) ([]byte, error) {
-	if k.fingerprint == "" {
+	if len(k.pinned) == 0 {
 		return nil, refusal.Of(errNoPublisher)
 	}
 
 	verified, err := wire.VerifyClearsigned(message, k.pinned)
-	if err == nil {
-		return verified.Text, nil
+	if err != nil {
+		return nil, refusal.Of(err)
 	}
 
-	if other, otherErr := wire.VerifyClearsigned(message, k.all); otherErr == nil {
-		return nil, k.another(other.Signer)
-	}
-
-	return nil, k.refused(err)
-}
-
-// another refuses what a key of the block signed, which is not the one pinned.
-func (k Keys) another(signer wire.Fingerprint) error {
-	return refusal.Of(fmt.Errorf("%w: signed by the key %s, not by the one pinned, %s",
-		wire.ErrSignature, signer, k.fingerprint))
-}
-
-// refused is the refusal of what no key of the block signed.
-func (k Keys) refused(err error) error {
-	if len(k.pinned) == 0 {
-		return refusal.Of(fmt.Errorf("%w, %s", ErrNoKey, k.fingerprint))
-	}
-
-	return refusal.Of(err)
+	return verified.Text, nil
 }

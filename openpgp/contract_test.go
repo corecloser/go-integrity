@@ -134,8 +134,8 @@ func TestThePublisherPinnedSignedIt(t *testing.T) {
 	}
 }
 
-// TestWhatThePublisherDidNotSignIsRefused: as the signature's doing, and
-// with the one who did sign named when the block holds their key.
+// TestWhatThePublisherDidNotSignIsRefused: as the signature's doing, which
+// says whose it claims to be.
 func TestWhatThePublisherDidNotSignIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -165,42 +165,67 @@ func TestWhatThePublisherDidNotSignIsRefused(t *testing.T) {
 		}
 	}
 
-	// Another publisher's, with only the pinned key to check it against.
-	refused(t, alone.Signed(integrity.Bytes(content), another.Sign(content)), false)
-
-	// And with their key in the block: the refusal names them both.
-	refused(t, both.Signed(integrity.Bytes(content), another.Sign(content)), false,
-		another.Fingerprint(), signs.Fingerprint())
+	// Another publisher's: the refusal says whose the signature claims to be,
+	// the same whether the block holds that key or not.
+	for name, keys := range map[string]openpgp.Keys{"its own block": alone, "a block of two": both} {
+		refused(t, keys.Signed(integrity.Bytes(content), another.Sign(content)), false, another.Fingerprint())
+		t.Log(name)
+	}
 }
 
 // TestABlockWithoutTheKeyPinnedIsTheBlocksDoing: the refusal is ErrNoKey,
-// unless a key the block does hold signed, which is the signature's.
+// where the block is read, and what comes back has signed nothing: no
+// content is read for it, whoever among the block's keys signed.
 func TestABlockWithoutTheKeyPinnedIsTheBlocksDoing(t *testing.T) {
 	t.Parallel()
 
 	signs, another := openpgptest.New(t), openpgptest.New(t)
 	content := []byte("what the publisher released")
-	keys := pinned(t, signs, another.KeyBlock())
 
-	refused(t, keys.Signed(integrity.Bytes(content), signs.Sign(content)), true, signs.Fingerprint())
-	refused(t, keys.Signed(integrity.Bytes(content), nil), true, signs.Fingerprint())
-	refused(t, keys.Signed(integrity.Bytes(content), another.Sign(content)), false,
-		another.Fingerprint(), signs.Fingerprint())
+	publisher, err := openpgp.ParsePublisher(signs.Fingerprint())
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	_, err := keys.Clearsigned(signs.Clearsign(sums))
-	refused(t, err, true, signs.Fingerprint())
+	for name, block := range map[string][]byte{
+		"another's key":    another.KeyBlock(),
+		"two others' keys": openpgptest.KeyBlock(another, openpgptest.New(t)),
+	} {
+		keys, err := publisher.Keys(block)
+		refused(t, err, true, signs.Fingerprint())
 
-	_, err = keys.Clearsigned(another.Clearsign(sums))
-	refused(t, err, false, another.Fingerprint(), signs.Fingerprint())
+		for whose, signature := range map[string][]byte{
+			"the publisher's": signs.Sign(content),
+			"another's":       another.Sign(content),
+			"nobody's":        nil,
+		} {
+			asked := 0
+			refused(t, keys.Signed(pieces(content, &asked), signature), false)
+
+			if asked != 0 {
+				t.Errorf("%s, %s signature: content read %d times for a block without the key", name, whose, asked)
+			}
+		}
+
+		for _, message := range [][]byte{signs.Clearsign(sums), another.Clearsign(sums)} {
+			text, err := keys.Clearsigned(message)
+			refused(t, err, false)
+
+			if text != nil {
+				t.Errorf("%s: %q came back with a refusal", name, text)
+			}
+		}
+	}
 }
 
 // TestContentThatCannotBeReadIsNoVerdict: the content's error comes back,
-// and is no refusal, whichever key the content was being read for.
+// and is no refusal, whatever else the signature file holds.
 func TestContentThatCannotBeReadIsNoVerdict(t *testing.T) {
 	t.Parallel()
 
 	signs, another := openpgptest.New(t), openpgptest.New(t)
 	content := []byte("what the publisher released")
+	keys := pinned(t, signs, openpgptest.KeyBlock(another, signs))
 
 	failing := func(into io.Writer) error {
 		_, _ = into.Write(content)
@@ -208,14 +233,12 @@ func TestContentThatCannotBeReadIsNoVerdict(t *testing.T) {
 		return errStore
 	}
 
-	for name, given := range map[string]struct {
-		keys      openpgp.Keys
-		signature []byte
-	}{
-		"read for the key pinned":        {pinned(t, signs, signs.KeyBlock()), signs.Sign(content)},
-		"read for another key the block": {pinned(t, signs, another.KeyBlock()), another.Sign(content)},
+	for name, signature := range map[string][]byte{
+		"the publisher's signature": signs.Sign(content),
+		"after another's":           append(another.Sign(content), signs.Sign(content)...),
+		"before another's":          append(signs.Sign(content), another.Sign(content)...),
 	} {
-		err := given.keys.Signed(failing, given.signature)
+		err := keys.Signed(failing, signature)
 		if !errors.Is(err, errStore) || errors.Is(err, integrity.ErrRefused) || errors.Is(err, openpgp.ErrNoKey) {
 			t.Errorf("%s: %v; want the content's error, and no refusal", name, err)
 		}
@@ -324,13 +347,13 @@ func TestNobodyPinnedSignedNothing(t *testing.T) {
 	)
 
 	keys, err := nobody.Keys(signs.KeyBlock())
-	refused(t, err, false)
+	refused(t, err, false, "no publisher")
 
 	for _, of := range []openpgp.Keys{keys, none} {
-		refused(t, of.Signed(pieces(content, &asked), signs.Sign(content)), false)
+		refused(t, of.Signed(pieces(content, &asked), signs.Sign(content)), false, "no publisher")
 
 		text, err := of.Clearsigned(signs.Clearsign(sums))
-		refused(t, err, false)
+		refused(t, err, false, "no publisher")
 
 		if text != nil || asked != 0 {
 			t.Errorf("%q came back, content asked for %d times; want neither", text, asked)

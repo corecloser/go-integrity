@@ -47,14 +47,14 @@ func VerifyClearsigned(message []byte, keys []Key) (Verified, error) {
 		return Verified{}, err
 	}
 
-	canonical := []byte(strings.Join(doc.text, crlf))
-	err = fmt.Errorf("%w: no signature packet", ErrPacket)
+	packets, err = signatures(packets)
+	if err != nil {
+		return Verified{}, err
+	}
+
+	canonical := &hashed{data: Bytes([]byte(strings.Join(doc.text, crlf)))}
 
 	for _, pkt := range packets {
-		if pkt.tag != tagSignature {
-			continue
-		}
-
 		var signer Fingerprint
 
 		signer, err = verifyOne(pkt.body, doc.hashes, keys, canonical)
@@ -68,7 +68,7 @@ func VerifyClearsigned(message []byte, keys []Key) (Verified, error) {
 
 // verifyOne checks one signature packet against the keys that could have
 // made it.
-func verifyOne(body, hashes []byte, keys []Key, canonical []byte) (Fingerprint, error) {
+func verifyOne(body, hashes []byte, keys []Key, canonical *hashed) (Fingerprint, error) {
 	sig, err := parseSignature(body)
 	if err != nil {
 		return "", err
@@ -82,7 +82,7 @@ func verifyOne(body, hashes []byte, keys []Key, canonical []byte) (Fingerprint, 
 		return "", fmt.Errorf("%w: hash algorithm %d is not among the Hash headers", ErrSignature, sig.hashAlg)
 	}
 
-	return sig.signer(keys, Bytes(canonical))
+	return sig.signer(keys, canonical)
 }
 
 // clearsigned is a clearsigned message taken apart.

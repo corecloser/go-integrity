@@ -211,3 +211,46 @@ func TestDetachedSeveralSigners(t *testing.T) {
 		})
 	}
 }
+
+// TestASubpacketOfAnyLengthIsRead: a subpacket's length is not a packet's.
+// It has no partial form, and its two octets reach 16,319, where a packet's
+// stop at 8,383.
+func TestASubpacketOfAnyLengthIsRead(t *testing.T) {
+	t.Parallel()
+
+	signer, err := openpgptest.NewEd25519()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keys, err := openpgp.ParseKeys(signer.PublicKeyBlock())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The length covers the type octet: one more than the data.
+	for _, data := range []int{1, 190, 191, 8382, 8383, 9000, 16318, 16319, 40000} {
+		signature, err := signer.SignDetached([]byte(artifact), crypto.SHA512, openpgptest.Detached{Bulk: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := openpgp.VerifyDetached(openpgp.Bytes([]byte(artifact)), signature, keys)
+		if err != nil || string(got) != signer.Fingerprint() {
+			t.Errorf("a hashed subpacket of %d octets of data: %s, %v", data, got, err)
+		}
+
+		// And it is signed: one octet of it changed is another signature.
+		at := bytes.Index(signature, make([]byte, data))
+		if data < 190 || at < 0 {
+			continue
+		}
+
+		changed := bytes.Clone(signature)
+		changed[at+data/2] ^= 1
+
+		if _, err := openpgp.VerifyDetached(openpgp.Bytes([]byte(artifact)), changed, keys); err == nil {
+			t.Errorf("a hashed subpacket of %d octets of data, one changed: verified", data)
+		}
+	}
+}

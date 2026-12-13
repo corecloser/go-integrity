@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // Content writes the bytes a signature is over into a digest. It is called
-// once for each key a signature is tried against, and must write the same
-// bytes each time.
+// once for each digest the signatures of a file name, and must write the
+// same bytes each time.
 type Content func(into io.Writer) error
 
 // Bytes is content held in memory.
@@ -34,22 +35,43 @@ func VerifyDetached(data Content, signature []byte, keys []Key) (Fingerprint, er
 		return "", err
 	}
 
-	err = fmt.Errorf("%w: no signature packet", ErrPacket)
+	packets, err = signatures(packets)
+	if err != nil {
+		return "", err
+	}
+
+	signed := &hashed{data: data}
 
 	for _, pkt := range packets {
-		if pkt.tag != tagSignature {
-			continue
-		}
-
 		var signer Fingerprint
 
-		signer, err = verifyBinary(pkt.body, keys, data)
+		signer, err = verifyBinary(pkt.body, keys, signed)
 		if err == nil {
 			return signer, nil
 		}
 	}
 
 	return "", err
+}
+
+// maxSignatures is how many signatures a file may carry. Each that names a
+// key given, or none, costs an operation with that key, in a dozen octets:
+// their number is the sender's to choose, and what they cost is not.
+const maxSignatures = 256
+
+// signatures is the signature packets among packets, with the error of a
+// file that carries none, or more than one may.
+func signatures(packets []packet) ([]packet, error) {
+	packets = slices.DeleteFunc(slices.Clone(packets), func(pkt packet) bool { return pkt.tag != tagSignature })
+
+	switch {
+	case len(packets) == 0:
+		return nil, fmt.Errorf("%w: no signature packet", ErrPacket)
+	case len(packets) > maxSignatures:
+		return nil, fmt.Errorf("%w: %d signatures, more than %d", ErrUnsupported, len(packets), maxSignatures)
+	default:
+		return packets, nil
+	}
 }
 
 // signaturePackets reads a signature's packets, dearmoring first when it is
@@ -92,7 +114,7 @@ func signaturePackets(signature []byte) ([]packet, error) {
 
 // verifyBinary checks one signature packet, which must sign a binary
 // document, against the keys that could have made it.
-func verifyBinary(body []byte, keys []Key, data Content) (Fingerprint, error) {
+func verifyBinary(body []byte, keys []Key, data *hashed) (Fingerprint, error) {
 	sig, err := parseSignature(body)
 	if err != nil {
 		return "", err

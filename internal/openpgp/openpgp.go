@@ -36,6 +36,8 @@ type Key struct {
 
 	algorithm byte
 	public    crypto.PublicKey
+	// unread is why a key of an algorithm this reads has no public.
+	unread error
 }
 
 // Verified is a clearsigned message that checked out.

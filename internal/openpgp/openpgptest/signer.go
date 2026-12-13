@@ -46,8 +46,10 @@ const (
 	sigTypeBinary = 0x00
 	sigTypeText   = 0x01
 
-	subpacketCreation          = 2
-	subpacketIssuerKeyID       = 16
+	subpacketCreation    = 2
+	subpacketIssuerKeyID = 16
+	// subpacketPrivate is a type left to private use, which no reader knows.
+	subpacketPrivate           = 100
 	subpacketIssuerFingerprint = 33
 
 	rsaBits         = 2048
@@ -67,6 +69,7 @@ const (
 	lengthTwoShift  = 8
 	lengthOneMax    = 191
 	lengthTwoMax    = 8383
+	subpacketTwoMax = 16319
 	lengthFive      = 255
 	fingerprintTag  = 0x99
 	sigTrailerByte  = 0xFF
@@ -183,7 +186,7 @@ func ClearsignBy(text string, hash crypto.Hash, signers ...*Signer) ([]byte, err
 	var packets []byte
 
 	for _, signer := range signers {
-		sig, err := signer.sign([]byte(strings.Join(canonical, "\r\n")), sigTypeText, hash, hashID)
+		sig, err := signer.sign([]byte(strings.Join(canonical, "\r\n")), sigTypeText, hash, hashID, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -208,6 +211,9 @@ type Detached struct {
 	// OldHeader frames the packet in the old header format, the one GnuPG
 	// writes for a signature packet.
 	OldHeader bool
+	// Bulk adds a hashed subpacket of that many octets of data, of a type
+	// nothing reads: a notation as long as its signer likes.
+	Bulk int
 }
 
 // SignDetached signs data as a binary document, the detached signature an
@@ -218,7 +224,7 @@ func (s *Signer) SignDetached(data []byte, hash crypto.Hash, shape Detached) ([]
 		return nil, fmt.Errorf("%w: %v", errNoHashNumber, hash)
 	}
 
-	sig, err := s.sign(data, sigTypeBinary, hash, hashID)
+	sig, err := s.sign(data, sigTypeBinary, hash, hashID, shape.Bulk)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +242,7 @@ func (s *Signer) SignDetached(data []byte, hash crypto.Hash, shape Detached) ([]
 }
 
 // sign builds a v4 signature packet body of the given type over data.
-func (s *Signer) sign(data []byte, sigType byte, hash crypto.Hash, hashID byte) ([]byte, error) {
+func (s *Signer) sign(data []byte, sigType byte, hash crypto.Hash, hashID byte, bulk int) ([]byte, error) {
 	fingerprint, err := hex.DecodeString(s.Fingerprint())
 	if err != nil {
 		return nil, fmt.Errorf("decoding the fingerprint: %w", err)
@@ -245,6 +251,10 @@ func (s *Signer) sign(data []byte, sigType byte, hash crypto.Hash, hashID byte) 
 	hashed := subpacket(subpacketCreation, binary.BigEndian.AppendUint32(nil, s.created))
 	hashed = append(hashed, subpacket(subpacketIssuerFingerprint, append([]byte{version4}, fingerprint...))...)
 	unhashed := subpacket(subpacketIssuerKeyID, fingerprint[len(fingerprint)-keyIDLen:])
+
+	if bulk > 0 {
+		hashed = append(hashed, subpacket(subpacketPrivate, make([]byte, bulk))...)
+	}
 
 	header := append([]byte{version4, sigType, s.algorithm(), hashID}, twoOctets(len(hashed))...)
 	header = append(header, hashed...)
@@ -338,7 +348,23 @@ func oldPacket(tag byte, body []byte) []byte {
 
 // subpacket frames a subpacket: its length covers the type octet.
 func subpacket(kind byte, data []byte) []byte {
-	return append(append(length(1+len(data)), kind), data...)
+	return append(append(subpacketLength(1+len(data)), kind), data...)
+}
+
+// subpacketLength is a subpacket's length (RFC 4880 §5.2.3.1): one octet,
+// two, or five. It has no partial form, so two octets reach further than a
+// packet's: to 16,319.
+func subpacketLength(count int) []byte {
+	if count <= lengthOneMax || count > subpacketTwoMax {
+		return length(count)
+	}
+
+	count -= lengthTwoBase
+
+	return []byte{
+		byte(count>>lengthTwoShift + lengthTwoBase),
+		byte(count),
+	} // #nosec G115 -- the low octet is what the format wants.
 }
 
 // length is a new-format length: one, two, or five octets.
