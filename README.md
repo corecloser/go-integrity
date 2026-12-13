@@ -130,6 +130,12 @@ A pin that names a timestamp authority too, `TimestampRoot`, holds the
 certificate to the time that authority says the signature was made, and
 refuses a signature it did not date.
 
+A CMS signature carries its certificates, so the keys it is checked with are
+its sender's to choose, and what it may hold is bounded for that: four
+signers, two timestamps of each signature, a timestamp of one signer, and no
+certificate, in the signature or in a file of roots, with an RSA key over
+8192 bits. The content is hashed once for each digest the signers name.
+
 A program's tests need a publisher that signs. `minisign/minisigntest`,
 `openpgp/openpgptest` and `cms/cmstest` each make one: it gives out its pin
 and its signatures, and never its key.

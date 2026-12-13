@@ -52,14 +52,66 @@ func Bytes(data []byte) Content {
 	}
 }
 
-// digestOf is the content's digest under a hash.
-func digestOf(content Content, hash crypto.Hash) ([]byte, error) {
-	digest := hash.New()
-	if err := content(digest); err != nil {
-		return nil, fmt.Errorf("reading what is signed: %w", err)
+// summed is what is signed, as its digest under each hash a signer names:
+// it is read once for a hash, however many signers there are, since their
+// number is the sender's to choose and what is signed may be any size.
+type summed struct {
+	content Content
+	digests map[crypto.Hash][]byte
+	// unread is the error of content, kept: what failed once is not read again.
+	unread error
+}
+
+// under is the digest of what is signed under a hash.
+func (s *summed) under(hash crypto.Hash) ([]byte, error) {
+	if s.unread != nil {
+		return nil, s.unread
 	}
 
-	return digest.Sum(nil), nil
+	if digest, done := s.digests[hash]; done {
+		return digest, nil
+	}
+
+	digest := hash.New()
+	if err := s.content(digest); err != nil {
+		s.unread = fmt.Errorf("reading what is signed: %w", err)
+
+		return nil, s.unread
+	}
+
+	if s.digests == nil {
+		s.digests = map[crypto.Hash][]byte{}
+	}
+
+	s.digests[hash] = digest.Sum(nil)
+
+	return s.digests[hash], nil
+}
+
+// What a signature may hold. Each signer, and each timestamp of its
+// signature, costs its reader operations with keys the signature carries,
+// up to the hundred signature checks x509 spends on one chain: their number
+// and those keys are the sender's to choose, and what they cost is not.
+const (
+	maxSigners    = 4
+	maxTimestamps = 2
+	// maxRSABits is the longest RSA modulus a certificate served may have,
+	// which is what crypto/tls takes from a peer.
+	maxRSABits = 8192
+)
+
+var errCostly = errors.New("a certificate's key costs too much to use")
+
+// bounded refuses certificates one of which has a key that costs too much
+// to use.
+func bounded(certs []*x509.Certificate) error {
+	for _, cert := range certs {
+		if key, isRSA := cert.PublicKey.(*rsa.PublicKey); isRSA && key.N.BitLen() > maxRSABits {
+			return fmt.Errorf("%w: %w: RSA, %d bits, over %d", ErrShape, errCostly, key.N.BitLen(), maxRSABits)
+		}
+	}
+
+	return nil
 }
 
 // Verified is what a signature vouched for.
@@ -215,8 +267,10 @@ func verifyAt(
 		return Verified{}, err
 	}
 
+	whole := &summed{content: content}
+
 	if carried := signed.EncapContentInfo.Content; len(carried) != 0 {
-		given, err := digestOf(content, crypto.SHA256)
+		given, err := whole.under(crypto.SHA256)
 		if err != nil {
 			return Verified{}, err
 		}
@@ -231,7 +285,7 @@ func verifyAt(
 	var failures []error
 
 	for _, info := range signed.SignerInfos {
-		verified, err := verifySigner(info, content, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
+		verified, err := verifySigner(info, whole, anchored{certs: certs, roots: roots, pin: pin}, dated, now)
 		if err == nil {
 			return verified, nil
 		}
@@ -291,6 +345,15 @@ func parse(signature []byte, contentType asn1.ObjectIdentifier) (signedData, []*
 		)
 	}
 
+	if len(signed.SignerInfos) > maxSigners {
+		return signedData{}, nil, fmt.Errorf(
+			"%w: %d signers, more than %d",
+			ErrShape,
+			len(signed.SignerInfos),
+			maxSigners,
+		)
+	}
+
 	var certs []*x509.Certificate
 
 	if len(signed.Certificates.Bytes) != 0 {
@@ -298,6 +361,10 @@ func parse(signature []byte, contentType asn1.ObjectIdentifier) (signedData, []*
 		if err != nil {
 			return signedData{}, nil, fmt.Errorf("%w: certificates: %w", ErrShape, err)
 		}
+	}
+
+	if err := bounded(certs); err != nil {
+		return signedData{}, nil, err
 	}
 
 	return signed, certs, nil
@@ -328,7 +395,7 @@ type anchored struct {
 // dated the signature.
 func verifySigner(
 	info signerInfo,
-	content Content,
+	content *summed,
 	trust anchored,
 	dated *dating,
 	now time.Time,
@@ -369,7 +436,7 @@ func verifySigner(
 // signed, when there are any. It says nothing of whose the certificate is.
 func signedBy(
 	info signerInfo,
-	content Content,
+	content *summed,
 	certs []*x509.Certificate,
 	contentType asn1.ObjectIdentifier,
 ) (*x509.Certificate, []attribute, error) {
@@ -383,7 +450,7 @@ func signedBy(
 		return nil, nil, err
 	}
 
-	digest, err := digestOf(content, hash)
+	digest, err := content.under(hash)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -671,23 +738,25 @@ func ParseCertificates(data []byte) ([]*x509.Certificate, error) {
 	}
 
 	if len(certs) > 0 {
-		return certs, nil
+		return certs, bounded(certs)
 	}
 
 	if parsed, err := x509.ParseCertificates(data); err == nil && len(parsed) > 0 {
-		return parsed, nil
+		return parsed, bounded(parsed)
 	}
 
 	_, certs, err := parse(data, oidData)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, errCostly):
+		return nil, err
+	case err != nil:
 		return nil, fmt.Errorf("%w: neither PEM, DER certificates nor a certs-only PKCS#7", ErrShape)
-	}
-
-	if len(certs) == 0 {
+	case len(certs) == 0:
 		return nil, fmt.Errorf("%w: the PKCS#7 carries no certificate", ErrShape)
+	default:
+		return certs, nil
 	}
-
-	return certs, nil
 }
 
 // Fingerprint is a certificate's SHA-256 fingerprint as a pin writes it.

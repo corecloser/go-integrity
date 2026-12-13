@@ -41,16 +41,42 @@ type imprint struct {
 // a timestamp the SignerInfo carries, unsigned, that is of its signature and
 // that the authority's chain signed.
 func (d dating) of(info signerInfo, now time.Time) (time.Time, error) {
-	if len(info.UnsignedAttrs.Bytes) == 0 {
-		return time.Time{}, fmt.Errorf("%w: the signature carries none", ErrTimestamp)
-	}
-
-	attrs, err := readAttributes(info.UnsignedAttrs)
+	carried, err := tokens(info)
 	if err != nil {
 		return time.Time{}, err
 	}
 
 	var failures []error
+
+	for _, token := range carried {
+		stated, err := d.token(token, info.Signature, now)
+		if err == nil {
+			return stated, nil
+		}
+
+		failures = append(failures, err)
+	}
+
+	if len(failures) == 0 {
+		return time.Time{}, fmt.Errorf("%w: the signature carries none", ErrTimestamp)
+	}
+
+	return time.Time{}, fmt.Errorf("%w: %w", ErrTimestamp, errors.Join(failures...))
+}
+
+// tokens is the timestamp tokens a SignerInfo carries, unsigned, refused when
+// there are more than a signature may carry.
+func tokens(info signerInfo) ([][]byte, error) {
+	if len(info.UnsignedAttrs.Bytes) == 0 {
+		return nil, nil
+	}
+
+	attrs, err := readAttributes(info.UnsignedAttrs)
+	if err != nil {
+		return nil, err
+	}
+
+	var carried [][]byte
 
 	for _, attr := range attrs {
 		if !attr.Type.Equal(oidAttrTimestampToken) {
@@ -61,23 +87,23 @@ func (d dating) of(info signerInfo, now time.Time) (time.Time, error) {
 			var token asn1.RawValue
 
 			if rest, err = asn1.Unmarshal(rest, &token); err != nil {
-				return time.Time{}, fmt.Errorf("%w: timestamp attribute: %w", ErrShape, err)
+				return nil, fmt.Errorf("%w: timestamp attribute: %w", ErrShape, err)
 			}
 
-			stated, err := d.token(token.FullBytes, info.Signature, now)
-			if err == nil {
-				return stated, nil
-			}
-
-			failures = append(failures, err)
+			carried = append(carried, token.FullBytes)
 		}
 	}
 
-	if len(failures) == 0 {
-		return time.Time{}, fmt.Errorf("%w: the signature carries none", ErrTimestamp)
+	if len(carried) > maxTimestamps {
+		return nil, fmt.Errorf(
+			"%w: %d timestamps of one signature, more than %d",
+			ErrShape,
+			len(carried),
+			maxTimestamps,
+		)
 	}
 
-	return time.Time{}, fmt.Errorf("%w: %w", ErrTimestamp, errors.Join(failures...))
+	return carried, nil
 }
 
 // token verifies one timestamp token, a SignedData that carries what it states,
@@ -111,23 +137,12 @@ func (d dating) token(token, signature []byte, now time.Time) (time.Time, error)
 			ErrSignature, made.UTC().Format(time.RFC3339))
 	}
 
-	var failures []error
-
-	for _, info := range signed.SignerInfos {
-		if err := d.signed(info, stated, certs, made); err != nil {
-			failures = append(failures, err)
-
-			continue
-		}
-
-		return made, nil
+	// RFC 3161 §2.4.2: a token bears its authority's signature and no other.
+	if len(signed.SignerInfos) != 1 {
+		return time.Time{}, fmt.Errorf("%w: a timestamp with %d signers", ErrShape, len(signed.SignerInfos))
 	}
 
-	if len(failures) == 0 {
-		return time.Time{}, fmt.Errorf("%w: a timestamp with no signer", ErrShape)
-	}
-
-	return time.Time{}, errors.Join(failures...)
+	return made, d.signed(signed.SignerInfos[0], stated, certs, made)
 }
 
 // signed verifies one SignerInfo of a timestamp token over what the token
@@ -139,7 +154,7 @@ func (d dating) signed(info signerInfo, stated []byte, certs []*x509.Certificate
 		return fmt.Errorf("%w: a timestamp signed without attributes", ErrShape)
 	}
 
-	signer, attrs, err := signedBy(info, Bytes(stated), certs, oidTSTInfo)
+	signer, attrs, err := signedBy(info, &summed{content: Bytes(stated)}, certs, oidTSTInfo)
 	if err != nil {
 		return err
 	}
