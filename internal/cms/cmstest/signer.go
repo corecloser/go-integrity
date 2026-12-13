@@ -52,9 +52,13 @@ type Options struct {
 	Subject pkix.Name
 	// NotAfter is the leaf's expiry; a year from now when zero.
 	NotAfter time.Time
-	// Timestamping makes the leaf an authority's: for timestamping, and not
-	// for code signing.
+	// Timestamping makes the leaf an authority's: for timestamping and
+	// nothing else, critically (RFC 3161, 2.3).
 	Timestamping bool
+	// NotCritical leaves an authority's usage not critical.
+	NotCritical bool
+	// Besides are the usages an authority's leaf has besides timestamping.
+	Besides []asn1.ObjectIdentifier
 }
 
 // NewChain makes a fresh chain.
@@ -143,7 +147,12 @@ func NewChain(opts Options) (*Chain, error) {
 	}
 
 	if opts.Timestamping {
-		leafTemplate.ExtKeyUsage = []x509.ExtKeyUsage{usage}
+		leafTemplate.ExtKeyUsage = nil
+
+		leafTemplate.ExtraExtensions, err = authorityUsage(opts)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	leaf, err := issue(leafTemplate, intermediate, leafKey.Public(), intermediateKey)
@@ -193,6 +202,17 @@ func (c *Chain) Colleague(subject pkix.Name) (*Chain, error) {
 
 func selfSigned(template *x509.Certificate, key *ecdsa.PrivateKey) (*x509.Certificate, error) {
 	return issue(template, template, key.Public(), key)
+}
+
+// authorityUsage is an authority's extended key usage, written by hand: the
+// standard library writes the extension, and never as critical.
+func authorityUsage(opts Options) ([]pkix.Extension, error) {
+	value, err := asn1.Marshal(append([]asn1.ObjectIdentifier{oidTimeStamping}, opts.Besides...))
+	if err != nil {
+		return nil, fmt.Errorf("the authority's usage: %w", err)
+	}
+
+	return []pkix.Extension{{Id: oidExtKeyUsage, Critical: !opts.NotCritical, Value: value}}, nil
 }
 
 func issue(
@@ -262,6 +282,8 @@ var (
 	oidAttrSigningCert   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
 	oidAttrSigningCertV2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
 	oidTestPolicy        = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1}
+	oidExtKeyUsage       = asn1.ObjectIdentifier{2, 5, 29, 37}
+	oidTimeStamping      = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 8}
 )
 
 // What a timestamp states, and how it names its signer's certificate.

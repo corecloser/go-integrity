@@ -2,6 +2,7 @@ package cms_test
 
 import (
 	"crypto/x509"
+	"encoding/asn1"
 	"errors"
 	"testing"
 	"time"
@@ -83,6 +84,9 @@ func TestADatedSignatureIsRefused(t *testing.T) {
 
 	signer, authority := expired(t), chain(t, cmstest.Options{Timestamping: true})
 	trusted := cms.Authority{Fingerprint: cms.Fingerprint(authority.Root)}
+	lax := chain(t, cmstest.Options{Timestamping: true, NotCritical: true})
+	busy := chain(t, cmstest.Options{Timestamping: true, Besides: []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 5, 7, 3, 3}}})
+	odd := chain(t, cmstest.Options{Timestamping: true, Besides: []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 99999, 2}}})
 
 	for name, test := range map[string]struct {
 		signature []byte
@@ -117,6 +121,18 @@ func TestADatedSignatureIsRefused(t *testing.T) {
 			// are not for that.
 			signature: stamped(t, signer, chain(t, cmstest.Options{}), cmstest.StampOptions{}),
 			trusted:   trusted, want: cms.ErrChain,
+		},
+		"a timestamp by a certificate whose usage is not critical": {
+			signature: stamped(t, signer, lax, cmstest.StampOptions{}),
+			trusted:   cms.Authority{Fingerprint: cms.Fingerprint(lax.Root)}, want: cms.ErrChain,
+		},
+		"a timestamp by a certificate for timestamping and code signing": {
+			signature: stamped(t, signer, busy, cmstest.StampOptions{}),
+			trusted:   cms.Authority{Fingerprint: cms.Fingerprint(busy.Root)}, want: cms.ErrChain,
+		},
+		"a timestamp by a certificate for timestamping and a usage unknown": {
+			signature: stamped(t, signer, odd, cmstest.StampOptions{}),
+			trusted:   cms.Authority{Fingerprint: cms.Fingerprint(odd.Root)}, want: cms.ErrChain,
 		},
 		"a timestamp that names another certificate": {
 			signature: stamped(t, signer, authority, cmstest.StampOptions{AnotherCertificate: true}),

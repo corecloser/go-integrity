@@ -22,6 +22,7 @@ var (
 	oidAttrTimestampToken   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 14}
 	oidAttrSigningCert      = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
 	oidAttrSigningCertTwo   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
+	oidExtKeyUsage          = asn1.ObjectIdentifier{2, 5, 29, 37}
 	errNoSigningCertificate = errors.New("the timestamp does not name its signer's certificate")
 )
 
@@ -163,15 +164,26 @@ func (d dating) signed(info signerInfo, stated []byte, certs []*x509.Certificate
 		return err
 	}
 
-	// An authority's certificate is for timestamping and nothing else (RFC
-	// 3161, 2.3): "any" is not that.
-	if !slices.Contains(signer.ExtKeyUsage, x509.ExtKeyUsageTimeStamping) {
-		return fmt.Errorf("%w: the timestamp's signer's certificate is not for timestamping", ErrChain)
+	if !timestamping(signer) {
+		return fmt.Errorf("%w: the timestamp's signer's certificate is not for timestamping alone, critically",
+			ErrChain)
 	}
 
 	_, err = chainTo(signer, anchored{certs: certs, roots: d.roots, pin: d.pin}, made, x509.ExtKeyUsageTimeStamping)
 
 	return err
+}
+
+// timestamping tells whether a certificate is an authority's: for timestamping
+// and nothing else, and critically so (RFC 3161, 2.3). "Any" is not that, nor
+// is timestamping among other usages.
+func timestamping(cert *x509.Certificate) bool {
+	critical := slices.ContainsFunc(cert.Extensions, func(extension pkix.Extension) bool {
+		return extension.Critical && extension.Id.Equal(oidExtKeyUsage)
+	})
+
+	return critical && len(cert.UnknownExtKeyUsage) == 0 &&
+		slices.Equal(cert.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping})
 }
 
 // readStatement reads what a timestamp token states, a TSTInfo: what it is of,
