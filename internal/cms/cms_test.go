@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity/internal/cms"
-	"github.com/forkcloser/go-integrity/internal/cms/cmstest"
+	"go.farcloser.world/integrity/internal/cms"
+	"go.farcloser.world/integrity/internal/cms/cmstest"
 )
 
 var content = []byte("the artifact's bytes, as downloaded\n") //nolint:gochecknoglobals // the fixture.

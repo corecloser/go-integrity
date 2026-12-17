@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/forkcloser/go-integrity"
-	wire "github.com/forkcloser/go-integrity/internal/cms"
-	"github.com/forkcloser/go-integrity/internal/refusal"
+	"go.farcloser.world/integrity"
+	wire "go.farcloser.world/integrity/internal/cms"
+	"go.farcloser.world/integrity/internal/refusal"
 )
 
 var (

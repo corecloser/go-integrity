@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/crypto/blake2b"
 
-	"github.com/forkcloser/go-integrity/internal/minisign"
+	"go.farcloser.world/integrity/internal/minisign"
 )
 
 // signer is a key pair, and signs as minisign does.

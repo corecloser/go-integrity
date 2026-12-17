@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/openpgp"
-	"github.com/forkcloser/go-integrity/openpgp/openpgptest"
+	"go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/openpgp"
+	"go.farcloser.world/integrity/openpgp/openpgptest"
 )
 
 // What a publisher serves is not the publisher's until verified, and may be

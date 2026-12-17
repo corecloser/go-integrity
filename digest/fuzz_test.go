@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/digest"
+	"go.farcloser.world/integrity/digest"
 )
 
 // FuzzParse: whatever the text, Parse refuses it with ErrInvalid and no

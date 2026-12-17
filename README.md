@@ -4,7 +4,7 @@ What a program needs to tell that content is what it expects: the digest that
 names it, and whether the publisher it pins signed it.
 
 ```go
-import "github.com/forkcloser/go-integrity"
+import "go.farcloser.world/integrity"
 ```
 
 ## digest
@@ -16,7 +16,7 @@ value is no digest, and it travels as its text through JSON, TOML and every
 encoder that honours `encoding.TextMarshaler`.
 
 ```go
-import "github.com/forkcloser/go-integrity/digest"
+import "go.farcloser.world/integrity/digest"
 
 // Of content in memory, or of a stream.
 named := digest.SHA256.Of(content)

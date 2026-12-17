@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/internal/openpgp"
-	"github.com/forkcloser/go-integrity/internal/openpgp/openpgptest"
+	"go.farcloser.world/integrity/internal/openpgp"
+	"go.farcloser.world/integrity/internal/openpgp/openpgptest"
 )
 
 const sums = "abc123  linux-6.1.tar.xz\n" +

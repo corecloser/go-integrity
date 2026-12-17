@@ -15,9 +15,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/forkcloser/go-integrity"
-	wire "github.com/forkcloser/go-integrity/internal/minisign"
-	"github.com/forkcloser/go-integrity/internal/refusal"
+	"go.farcloser.world/integrity"
+	wire "go.farcloser.world/integrity/internal/minisign"
+	"go.farcloser.world/integrity/internal/refusal"
 )
 
 var errNoPublisher = errors.New("minisign: no publisher is pinned")

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/internal/openpgp"
-	"github.com/forkcloser/go-integrity/internal/openpgp/openpgptest"
+	"go.farcloser.world/integrity/internal/openpgp"
+	"go.farcloser.world/integrity/internal/openpgp/openpgptest"
 )
 
 // artifact stands for the tarball: bytes, not text, so no canonical form

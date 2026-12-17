@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/digest"
+	"go.farcloser.world/integrity/digest"
 )
 
 // every is each algorithm with the hash of no content and of "abc", as

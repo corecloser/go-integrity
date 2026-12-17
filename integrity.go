@@ -3,7 +3,7 @@ package integrity
 import (
 	"io"
 
-	"github.com/forkcloser/go-integrity/internal/refusal"
+	"go.farcloser.world/integrity/internal/refusal"
 )
 
 // Content writes the content a signature is over into a writer, whole, and

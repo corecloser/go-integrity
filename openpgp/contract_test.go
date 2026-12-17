@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/openpgp"
-	"github.com/forkcloser/go-integrity/openpgp/openpgptest"
+	"go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/openpgp"
+	"go.farcloser.world/integrity/openpgp/openpgptest"
 )
 
 var errStore = errors.New("the store is away")

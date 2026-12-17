@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/forkcloser/go-integrity"
+	"go.farcloser.world/integrity"
 )
 
 var errFull = errors.New("the writer is full")

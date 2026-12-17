@@ -10,8 +10,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/internal/openpgp"
-	"github.com/forkcloser/go-integrity/internal/openpgp/openpgptest"
+	"go.farcloser.world/integrity/internal/openpgp"
+	"go.farcloser.world/integrity/internal/openpgp/openpgptest"
 )
 
 // fuzzSigners is one signer of each algorithm and their keys as parsed.

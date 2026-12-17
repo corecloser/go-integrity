@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/minisign"
-	"github.com/forkcloser/go-integrity/minisign/minisigntest"
+	"go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/minisign"
+	"go.farcloser.world/integrity/minisign/minisigntest"
 )
 
 var errStore = errors.New("the store is away")
