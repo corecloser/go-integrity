@@ -163,6 +163,7 @@ var (
 	oidSHA512            = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
 	oidRSAEncryption     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
 	oidRSAPSS            = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 10}
+	oidMGF1              = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 8}
 	oidSHA256WithRSA     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}
 	oidSHA384WithRSA     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 12}
 	oidSHA512WithRSA     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 13}
@@ -481,18 +482,18 @@ func signedBy(
 		return nil, nil, fmt.Errorf("%w: the signer's certificate says its key is not for signatures", ErrChain)
 	}
 
-	algorithm, hash, err := signatureAlgorithm(info)
+	how, err := signatureAlgorithm(info)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	digest, err := content.under(hash)
+	digest, err := content.under(how.hash)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	if len(info.SignedAttrs.Bytes) == 0 {
-		return signer, nil, checkDigest(signer, algorithm, hash, digest, info.Signature)
+		return signer, nil, checkDigest(signer, how, digest, info.Signature)
 	}
 
 	attrs, err := checkSignedAttributes(info.SignedAttrs, digest, contentType)
@@ -504,23 +505,37 @@ func signedBy(
 	// IMPLICIT: the same bytes under the other tag.
 	signed := append([]byte{asn1.TagSet | 0x20}, info.SignedAttrs.FullBytes[1:]...)
 
-	if err := signer.CheckSignature(algorithm, signed, info.Signature); err != nil {
+	// x509 verifies RSASSA-PSS with a salt as long as the digest and no
+	// other: one of the length the signer states is verified here.
+	if info.SignatureAlgorithm.Algorithm.Equal(oidRSAPSS) {
+		sum := how.hash.New()
+		sum.Write(signed)
+
+		return signer, attrs, checkDigest(signer, how, sum.Sum(nil), info.Signature)
+	}
+
+	if err := signer.CheckSignature(how.algorithm, signed, info.Signature); err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrSignature, err)
 	}
 
 	return signer, attrs, nil
 }
 
-// checkDigest verifies a signature of the content itself from the content's
-// digest, which is all of it that is at hand: x509 verifies over the bytes
-// signed, and these are never held whole.
-func checkDigest(
-	signer *x509.Certificate,
-	algorithm x509.SignatureAlgorithm,
-	hash crypto.Hash,
-	digest, signature []byte,
-) error {
+// scheme is how a signer signed: the algorithm as x509 names it, its hash,
+// which is the digest algorithm's, and under RSASSA-PSS the length of the
+// salt.
+type scheme struct {
+	algorithm x509.SignatureAlgorithm
+	hash      crypto.Hash
+	salt      int
+}
+
+// checkDigest verifies a signature from the digest of what it signs: of the
+// content itself, which is never held whole for x509 to verify over, and of
+// anything signed under RSASSA-PSS, whose salt is as long as the scheme says.
+func checkDigest(signer *x509.Certificate, how scheme, digest, signature []byte) error {
 	held := false
+	algorithm, hash := how.algorithm, how.hash
 
 	switch public := signer.PublicKey.(type) {
 	case *rsa.PublicKey:
@@ -534,8 +549,11 @@ func checkDigest(
 		if slices.Contains(
 			[]x509.SignatureAlgorithm{x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS}, algorithm,
 		) {
-			held = rsa.VerifyPSS(public, hash, digest, signature,
-				&rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) == nil
+			// No longer a salt than the key takes: rsa adds to the length it
+			// is given before it compares, and past what an int holds the
+			// sum is negative and it panics.
+			held = how.salt <= public.Size()-hash.Size()-2 &&
+				rsa.VerifyPSS(public, hash, digest, signature, &rsa.PSSOptions{SaltLength: how.salt}) == nil
 		}
 	case *ecdsa.PublicKey:
 		if slices.Contains(
@@ -593,28 +611,81 @@ func signs(cert *x509.Certificate) bool {
 }
 
 // signatureAlgorithm maps the SignerInfo's algorithm identifiers to what
-// x509 verifies with, and to the hash the message digest attribute uses.
-func signatureAlgorithm(info signerInfo) (x509.SignatureAlgorithm, crypto.Hash, error) {
+// x509 verifies with, to the hash the message digest attribute uses, and
+// under RSASSA-PSS to the length of the salt.
+func signatureAlgorithm(info signerInfo) (scheme, error) {
 	hash, err := digestHash(info.DigestAlgorithm.Algorithm)
 	if err != nil {
-		return x509.UnknownSignatureAlgorithm, 0, err
+		return scheme{}, err
 	}
 
 	algorithm, signed, err := signedUnder(info.SignatureAlgorithm.Algorithm, hash)
 	if err != nil {
-		return x509.UnknownSignatureAlgorithm, 0, err
+		return scheme{}, err
 	}
 
 	// What is signed is digested as the content is, under the digest
 	// algorithm (RFC 5652, 5.4): a signature algorithm that names another
 	// hash leaves two readers with two digests.
 	if signed != hash {
-		return x509.UnknownSignatureAlgorithm, 0, fmt.Errorf(
+		return scheme{}, fmt.Errorf(
 			"%w: the signature algorithm's hash, %s, is not the digest algorithm's, %s", ErrShape, signed, hash,
 		)
 	}
 
-	return algorithm, hash, nil
+	if !info.SignatureAlgorithm.Algorithm.Equal(oidRSAPSS) {
+		return scheme{algorithm: algorithm, hash: hash}, nil
+	}
+
+	salt, err := pssSalt(info.SignatureAlgorithm.Parameters, hash)
+
+	return scheme{algorithm: algorithm, hash: hash, salt: salt}, err
+}
+
+// pssParameters is RSASSA-PSS-params (RFC 4055, 3.1). A field left out has
+// its default: SHA-1 for the two hashes, 20 for the salt, 1 for the trailer.
+type pssParameters struct {
+	Hash         pkix.AlgorithmIdentifier `asn1:"optional,explicit,tag:0"`
+	MGF          pkix.AlgorithmIdentifier `asn1:"optional,explicit,tag:1"`
+	SaltLength   int                      `asn1:"optional,explicit,tag:2,default:20"`
+	TrailerField int                      `asn1:"optional,explicit,tag:3,default:1"`
+}
+
+// pssSalt is the length of the salt a signature under RSASSA-PSS states,
+// from parameters that say the rest as the digest algorithm does: its hash,
+// the mask made with the same (MGF1), the one trailer there is.
+func pssSalt(raw asn1.RawValue, hash crypto.Hash) (int, error) {
+	var params pssParameters
+
+	if rest, err := asn1.Unmarshal(raw.FullBytes, &params); err != nil || len(rest) != 0 {
+		return 0, fmt.Errorf("%w: RSASSA-PSS parameters that do not read", ErrShape)
+	}
+
+	var mask pkix.AlgorithmIdentifier
+
+	// A mask or a hash left out is SHA-1's, which no digest algorithm here
+	// is: each is refused as another's.
+	if !params.MGF.Algorithm.Equal(oidMGF1) {
+		return 0, fmt.Errorf("%w: RSASSA-PSS with a mask left out, or not MGF1's", ErrShape)
+	}
+
+	if rest, err := asn1.Unmarshal(params.MGF.Parameters.FullBytes, &mask); err != nil || len(rest) != 0 {
+		return 0, fmt.Errorf("%w: RSASSA-PSS with a mask of no hash", ErrShape)
+	}
+
+	for _, named := range []asn1.ObjectIdentifier{params.Hash.Algorithm, mask.Algorithm} {
+		if stated, err := digestHash(named); err != nil || stated != hash {
+			return 0, fmt.Errorf("%w: RSASSA-PSS under another hash than the digest algorithm's, %s", ErrShape, hash)
+		}
+	}
+
+	// A salt of no length is none rsa verifies: 0 is its word for a salt of
+	// any length, and a signature stated so would verify whatever its salt.
+	if params.TrailerField != 1 || params.SaltLength < 1 {
+		return 0, fmt.Errorf("%w: RSASSA-PSS with a trailer that is none, or no salt", ErrShape)
+	}
+
+	return params.SaltLength, nil
 }
 
 // signedUnder is what x509 verifies a signature algorithm with, and the hash

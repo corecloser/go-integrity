@@ -18,6 +18,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"fmt"
+	"io"
 	"math/big"
 	"time"
 )
@@ -274,10 +275,26 @@ type SignOptions struct {
 	// BySubjectKeyID identifies the signer by subject key identifier
 	// (SignerInfo version 3) rather than by issuer and serial.
 	BySubjectKeyID bool
+	// PSS signs under RSASSA-PSS, with an RSA leaf.
+	PSS *PSS
 	// Stamp, when set, is given the signature made and returns a timestamp
 	// token of it, which the signature then carries: [Chain.Stamp], of an
 	// authority's chain.
 	Stamp func(signature []byte) ([]byte, error)
+}
+
+// PSS shapes a signature under RSASSA-PSS, SHA-256 throughout unless said.
+type PSS struct {
+	// Salt is the length of the salt, which is never none: rsa reads 0 as
+	// the longest the key takes.
+	Salt int
+	// States is the length the parameters state, when not the salt's.
+	States *int
+	// SHA1Mask makes the parameters say the mask is made with SHA-1, and
+	// SHA1 that the hash is; NoParameters leaves them out; Trailer is the
+	// trailer they state, when not the one there is.
+	SHA1Mask, SHA1, NoParameters bool
+	Trailer                      int
 }
 
 // StampOptions shape a timestamp.
@@ -303,7 +320,10 @@ var (
 	oidAttrContentType   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 3}
 	oidAttrMessageDigest = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 4}
 	oidSHA256            = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
+	oidSHA1              = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
 	oidRSAEncryption     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
+	oidRSAPSS            = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 10}
+	oidMGF1              = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 8}
 	oidECDSAWithSHA256   = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 2}
 	oidTSTInfo           = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4}
 	oidAttrTimestamp     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 14}
@@ -459,16 +479,9 @@ func (c *Chain) signedData(
 		attrs = implicit(0, set)
 	}
 
-	hashed := sha256.Sum256(toSign)
-
-	signature, err := c.key.Sign(nil, hashed[:], crypto.SHA256)
+	sigAlg, signature, err := c.signature(toSign, opts.PSS)
 	if err != nil {
-		return nil, fmt.Errorf("signing: %w", err)
-	}
-
-	sigAlg := pkix.AlgorithmIdentifier{Algorithm: oidECDSAWithSHA256}
-	if c.rsa {
-		sigAlg = pkix.AlgorithmIdentifier{Algorithm: oidRSAEncryption, Parameters: asn1.NullRawValue}
+		return nil, err
 	}
 
 	info := signerInfo{
@@ -529,6 +542,71 @@ func (c *Chain) signedData(
 	}
 
 	return out, nil
+}
+
+// signature signs with the leaf's key, and names the algorithm it signed
+// under.
+func (c *Chain) signature(toSign []byte, pss *PSS) (pkix.AlgorithmIdentifier, []byte, error) {
+	var (
+		how    crypto.SignerOpts = crypto.SHA256
+		random io.Reader
+	)
+
+	sigAlg := pkix.AlgorithmIdentifier{Algorithm: oidECDSAWithSHA256}
+	if c.rsa {
+		sigAlg = pkix.AlgorithmIdentifier{Algorithm: oidRSAEncryption, Parameters: asn1.NullRawValue}
+	}
+
+	if pss != nil {
+		how, random = &rsa.PSSOptions{SaltLength: pss.Salt, Hash: crypto.SHA256}, rand.Reader
+		sigAlg = pkix.AlgorithmIdentifier{Algorithm: oidRSAPSS, Parameters: pss.parameters()}
+	}
+
+	hashed := sha256.Sum256(toSign)
+
+	signature, err := c.key.Sign(random, hashed[:], how)
+	if err != nil {
+		return sigAlg, nil, fmt.Errorf("signing: %w", err)
+	}
+
+	return sigAlg, signature, nil
+}
+
+// parameters is RSASSA-PSS-params as the options have them said.
+func (p *PSS) parameters() asn1.RawValue {
+	if p.NoParameters {
+		return asn1.RawValue{}
+	}
+
+	named := func(weak bool) pkix.AlgorithmIdentifier {
+		if weak {
+			return pkix.AlgorithmIdentifier{Algorithm: oidSHA1, Parameters: asn1.NullRawValue}
+		}
+
+		return pkix.AlgorithmIdentifier{Algorithm: oidSHA256, Parameters: asn1.NullRawValue}
+	}
+
+	states := p.Salt
+	if p.States != nil {
+		states = *p.States
+	}
+
+	trailer := 1
+	if p.Trailer != 0 {
+		trailer = p.Trailer
+	}
+
+	return mustMarshal(struct {
+		Hash    pkix.AlgorithmIdentifier `asn1:"explicit,tag:0"`
+		MGF     pkix.AlgorithmIdentifier `asn1:"explicit,tag:1"`
+		Salt    int                      `asn1:"explicit,tag:2"`
+		Trailer int                      `asn1:"explicit,tag:3"`
+	}{
+		Hash:    named(p.SHA1),
+		MGF:     pkix.AlgorithmIdentifier{Algorithm: oidMGF1, Parameters: mustMarshal(named(p.SHA1Mask))},
+		Salt:    states,
+		Trailer: trailer,
+	})
 }
 
 // stamped is the unsigned attributes of a signature that carries a timestamp
