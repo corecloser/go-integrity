@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/cms"
-	"github.com/forkcloser/go-integrity/cms/cmstest"
-	wire "github.com/forkcloser/go-integrity/internal/cms"
-	signer "github.com/forkcloser/go-integrity/internal/cms/cmstest"
+	"go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/cms"
+	"go.farcloser.world/integrity/cms/cmstest"
+	wire "go.farcloser.world/integrity/internal/cms"
+	signer "go.farcloser.world/integrity/internal/cms/cmstest"
 )
 
 // What a publisher serves is not the publisher's until verified, and may be

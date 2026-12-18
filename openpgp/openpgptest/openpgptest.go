@@ -7,7 +7,7 @@ import (
 	"crypto"
 	"testing"
 
-	wire "github.com/forkcloser/go-integrity/internal/openpgp/openpgptest"
+	wire "go.farcloser.world/integrity/internal/openpgp/openpgptest"
 )
 
 // Publisher is a publisher that signs with an Ed25519 key of its own.

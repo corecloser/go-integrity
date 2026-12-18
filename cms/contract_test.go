@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity"
-	"github.com/forkcloser/go-integrity/cms"
-	"github.com/forkcloser/go-integrity/cms/cmstest"
+	"go.farcloser.world/integrity"
+	"go.farcloser.world/integrity/cms"
+	"go.farcloser.world/integrity/cms/cmstest"
 )
 
 var errStore = errors.New("the store is away")

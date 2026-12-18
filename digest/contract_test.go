@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/forkcloser/go-integrity/digest"
+	"go.farcloser.world/integrity/digest"
 )
 
 // TestParseReadsWhatStringWrites: a digest's text is the algorithm's name, a

@@ -77,4 +77,4 @@ golangci:
               - golang.org/x/crypto/blake2b
       wrapcheck:
         ignore-package-globs:
-          - github.com/forkcloser/go-integrity/internal/* # this module's own errors, worded for the caller
+          - go.farcloser.world/integrity/internal/* # this module's own errors, worded for the caller

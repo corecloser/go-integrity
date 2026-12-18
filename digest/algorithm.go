@@ -7,9 +7,8 @@ import (
 	"crypto/sha512"
 	"hash"
 
-	"golang.org/x/crypto/blake2b"
-
 	"github.com/forkcloser/go-blake3/v2"
+	"golang.org/x/crypto/blake2b"
 )
 
 // Algorithm is the hash a digest is made with, by the name it has in a

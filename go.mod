@@ -1,4 +1,4 @@
-module github.com/forkcloser/go-integrity
+module go.farcloser.world/integrity
 
 go 1.27.0
 

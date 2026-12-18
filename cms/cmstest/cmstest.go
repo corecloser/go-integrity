@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity/cms"
-	wire "github.com/forkcloser/go-integrity/internal/cms"
-	signer "github.com/forkcloser/go-integrity/internal/cms/cmstest"
+	"go.farcloser.world/integrity/cms"
+	wire "go.farcloser.world/integrity/internal/cms"
+	signer "go.farcloser.world/integrity/internal/cms/cmstest"
 )
 
 // Publisher is a publisher that signs with a code-signing certificate of its

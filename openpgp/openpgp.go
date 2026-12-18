@@ -26,9 +26,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/forkcloser/go-integrity"
-	wire "github.com/forkcloser/go-integrity/internal/openpgp"
-	"github.com/forkcloser/go-integrity/internal/refusal"
+	"go.farcloser.world/integrity"
+	wire "go.farcloser.world/integrity/internal/openpgp"
+	"go.farcloser.world/integrity/internal/refusal"
 )
 
 // ErrNoKey is the refusal that is the key block's doing and not a

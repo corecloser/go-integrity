@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/forkcloser/go-integrity/internal/cms"
-	"github.com/forkcloser/go-integrity/internal/cms/cmstest"
+	"go.farcloser.world/integrity/internal/cms"
+	"go.farcloser.world/integrity/internal/cms/cmstest"
 )
 
 // stamped is a signature by a certificate that has expired since, dated by an
