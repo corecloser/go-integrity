@@ -7,7 +7,7 @@ import (
 	"crypto/sha512"
 	"hash"
 
-	"github.com/forkcloser/go-blake3/v2"
+	"go.farcloser.world/blake3/v2"
 	"golang.org/x/crypto/blake2b"
 )
 

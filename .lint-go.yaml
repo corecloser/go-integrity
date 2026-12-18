@@ -73,7 +73,7 @@ golangci:
         rules:
           main:
             allow:
-              - github.com/forkcloser/go-blake3/v2
+              - go.farcloser.world/blake3/v2
               - golang.org/x/crypto/blake2b
       wrapcheck:
         ignore-package-globs:
