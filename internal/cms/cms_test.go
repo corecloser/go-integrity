@@ -4,6 +4,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -71,6 +74,95 @@ func TestVerifyShapes(t *testing.T) {
 
 			if !verified.Signer.Equal(made.Leaf) || !verified.Root.Equal(made.Root) {
 				t.Errorf("signer %s, root %s", verified.Signer.Subject, verified.Root.Subject)
+			}
+		})
+	}
+}
+
+// longest is the longest salt the leaf's key takes under SHA-256: its 256
+// bytes, less the digest's 32 and 2.
+const longest = 222
+
+// TestASaltOfTheLengthStated: a signature under RSASSA-PSS verifies with a
+// salt of the length its parameters state, the digest's or another, over
+// signed attributes or the content alone; one whose salt is not of that
+// length, or whose parameters say another hash than the digest algorithm's,
+// is refused.
+func TestASaltOfTheLengthStated(t *testing.T) {
+	t.Parallel()
+
+	made := chain(t, cmstest.Options{RSA: true})
+	pin := cms.Fingerprint(made.Root)
+
+	for name, tc := range map[string]struct {
+		pss  cmstest.PSS
+		want error
+	}{
+		"as long as the digest":           {pss: cmstest.PSS{Salt: 32}},
+		"the longest the key takes":       {pss: cmstest.PSS{Salt: longest}},
+		"shorter than the digest":         {pss: cmstest.PSS{Salt: 20}},
+		"longer than stated":              {cmstest.PSS{Salt: longest, States: new(32)}, cms.ErrSignature},
+		"shorter than stated":             {cmstest.PSS{Salt: 32, States: new(longest)}, cms.ErrSignature},
+		"stated one longer than it is":    {cmstest.PSS{Salt: 32, States: new(33)}, cms.ErrSignature},
+		"stated longer than the key has":  {cmstest.PSS{Salt: 32, States: new(longest + 1)}, cms.ErrSignature},
+		"stated as long as an int holds":  {cmstest.PSS{Salt: 32, States: new(math.MaxInt)}, cms.ErrSignature},
+		"stated as none":                  {cmstest.PSS{Salt: 32, States: new(0)}, cms.ErrShape},
+		"stated shorter than none":        {cmstest.PSS{Salt: 32, States: new(-1)}, cms.ErrShape},
+		"a hash that is not the digest's": {cmstest.PSS{Salt: 32, SHA1: true}, cms.ErrShape},
+		"a mask that is not the digest's": {cmstest.PSS{Salt: 32, SHA1Mask: true}, cms.ErrShape},
+		"another trailer":                 {cmstest.PSS{Salt: 32, Trailer: 2}, cms.ErrShape},
+		"no parameters":                   {cmstest.PSS{Salt: 32, NoParameters: true}, cms.ErrShape},
+	} {
+		for shape, bare := range map[string]bool{"attributes": false, "content alone": true} {
+			t.Run(name+", "+shape, func(t *testing.T) {
+				t.Parallel()
+
+				signature := sign(t, made, cmstest.SignOptions{NoAttributes: bare, PSS: &tc.pss})
+
+				_, err := cms.Verify(cms.Bytes(content), signature, nil, pin, time.Now())
+				if !errors.Is(err, tc.want) {
+					t.Errorf("error = %v, want %v", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// TestASaltAsAnotherToolWritesIt: what LibreSSL 3.3.6 and OpenSSL 4.1.0 sign
+// under RSASSA-PSS verifies. The signatures in testdata/pss are of signed, by
+// a signer and a root made for them, whose keys were not kept, from
+// `openssl cms -sign -binary -md sha256 -keyopt rsa_padding_mode:pss`:
+// LibreSSL's as it comes (the longest salt the key takes); OpenSSL's as it
+// comes (a salt as long as the digest), with `-keyopt rsa_pss_saltlen:max
+// -noattr`, and with `-keyopt rsa_pss_saltlen:20`, a length the parameters
+// leave out as their default.
+func TestASaltAsAnotherToolWritesIt(t *testing.T) {
+	t.Parallel()
+
+	const (
+		signed = "what is signed, as another tool signs it\n"
+		root   = "468274f633ee16a28b0b7cbd3a8bd7b216136058b2966d875c0d580efc9820c7"
+	)
+
+	// The certificates run from 2026-12-18 to 2126.
+	now := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+	for _, name := range []string{"libressl", "openssl", "openssl-longest", "openssl-20"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			signature, err := os.ReadFile(filepath.Join("testdata", "pss", name+".p7s"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err = cms.Verify(cms.Bytes([]byte(signed)), signature, nil, root, now); err != nil {
+				t.Errorf("verify: %v", err)
+			}
+
+			_, err = cms.Verify(cms.Bytes([]byte(signed+"more")), signature, nil, root, now)
+			if !errors.Is(err, cms.ErrSignature) {
+				t.Errorf("other content: %v, want %v", err, cms.ErrSignature)
 			}
 		})
 	}
