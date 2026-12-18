@@ -3,7 +3,7 @@ module go.farcloser.world/integrity
 go 1.27.0
 
 require (
-	github.com/forkcloser/go-blake3/v2 v2.0.0-rc.5
+	go.farcloser.world/blake3/v2 v2.0.0-rc.5.0.20261218050432-7e590c781d39
 	golang.org/x/crypto v0.61.0
 )
 
