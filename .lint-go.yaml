@@ -75,6 +75,3 @@ golangci:
             allow:
               - go.farcloser.world/blake3/v2
               - golang.org/x/crypto/blake2b
-      wrapcheck:
-        ignore-package-globs:
-          - go.farcloser.world/integrity/internal/* # this module's own errors, worded for the caller
