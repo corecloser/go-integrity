@@ -1,0 +1,12 @@
+description: "Content digests for Go: a Digest value that names content by its hash (SHA-2, BLAKE2b, BLAKE3), comparable, usable as a map key, and carried as text through JSON and TOML. Publishers' signatures are in go-trust."
+topics:
+  - blake3
+  - checksum
+  - content-addressing
+  - digest
+  - go
+  - go-library
+  - golang
+  - hash
+  - integrity
+  - sha256
