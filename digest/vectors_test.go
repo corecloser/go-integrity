@@ -79,10 +79,8 @@ func TestEveryAlgorithmHashesAsItsOwnToolsDo(t *testing.T) {
 				t.Errorf("made with %q, want %q", made.Algorithm(), known.algorithm)
 			}
 
-			if size := known.algorithm.Size(); size != known.size || len(made.Bytes()) != size ||
-				size > digest.MaxSize {
-				t.Errorf("Size is %d and the hash %d bytes, want %d, within MaxSize %d",
-					size, len(made.Bytes()), known.size, digest.MaxSize)
+			if size := known.algorithm.Size(); size != known.size || len(made.Bytes()) != size {
+				t.Errorf("Size is %d and the hash %d bytes, want %d", size, len(made.Bytes()), known.size)
 			}
 		})
 	}

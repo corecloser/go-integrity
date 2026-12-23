@@ -2,6 +2,7 @@ package digest_test
 
 import (
 	"bytes"
+	"crypto/sha512"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -121,7 +122,8 @@ func TestARefusalIsNotTheSizeOfWhatItRefuses(t *testing.T) {
 func TestAShortRefusalQuotesItAll(t *testing.T) {
 	t.Parallel()
 
-	whole := "blake2b-512:" + strings.Repeat("G", 2*digest.MaxSize)
+	// The longest digest there is: the longest name, and the longest hash.
+	whole := "blake2b-512:" + strings.Repeat("G", 2*sha512.Size)
 
 	_, err := digest.Parse(whole)
 	if err == nil || !strings.Contains(err.Error(), whole) || strings.Contains(err.Error(), "more") {
