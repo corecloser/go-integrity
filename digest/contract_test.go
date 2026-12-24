@@ -75,46 +75,69 @@ func TestParseRefusesWhatIsNoDigest(t *testing.T) {
 }
 
 // TestARefusalIsNotTheSizeOfWhatItRefuses: a megabyte that is no digest, or
-// no algorithm, is quoted as far as a digest goes and no further.
+// no algorithm, is quoted as far as a digest goes and no further, whatever
+// its bytes. NUL and 0xff quote at four bytes each, the longest a byte does.
 func TestARefusalIsNotTheSizeOfWhatItRefuses(t *testing.T) {
 	t.Parallel()
 
-	const bound = 512
+	// The longest digest's text with every byte quoted at its longest, and
+	// the sentence around it.
+	const bound = 4*(len("blake2b-512:")+2*sha512.Size) + 128
 
-	megabyte := strings.Repeat("0123456789abcdef", 1<<16)
-
-	for name, text := range map[string]string{
-		"no colon":           megabyte,
-		"no such algorithm":  megabyte + ":" + every[2].abc,
-		"a hash too long":    "sha256:" + megabyte,
-		"a hash in capitals": "sha256:" + strings.ToUpper(megabyte),
+	for filled, megabyte := range map[string]string{
+		"hexadecimal": strings.Repeat("0123456789abcdef", 1<<16),
+		"NUL":         strings.Repeat("\x00", 1<<20),
+		"0xff":        strings.Repeat("\xff", 1<<20),
 	} {
-		_, err := digest.Parse(text)
-		if !errors.Is(err, digest.ErrInvalid) || len(err.Error()) > bound || !strings.Contains(err.Error(), text[:32]) {
-			t.Errorf("%s: an error of %d bytes; want ErrInvalid in under %d, quoting how the text opens",
-				name, len(fmt.Sprint(err)), bound)
-		}
+		t.Run(filled, func(t *testing.T) {
+			t.Parallel()
 
-		var into digest.Digest
+			texts := map[string]string{
+				"no colon":          megabyte,
+				"no such algorithm": megabyte + ":" + every[2].abc,
+			}
+			if filled == "hexadecimal" {
+				texts["a hash in capitals"] = "sha256:" + strings.ToUpper(megabyte)
+			}
 
-		err = into.UnmarshalText([]byte(text))
-		if !errors.Is(err, digest.ErrInvalid) || len(fmt.Sprint(err)) > bound {
-			t.Errorf("%s, decoded: an error of %d bytes", name, len(fmt.Sprint(err)))
-		}
+			for _, known := range every {
+				texts["a hash too long for "+string(known.algorithm)] = string(known.algorithm) + ":" + megabyte
+			}
+
+			for name, text := range texts {
+				opens := strings.TrimSuffix(fmt.Sprintf("%q", text[:32]), `"`)
+
+				_, err := digest.Parse(text)
+				if !errors.Is(err, digest.ErrInvalid) || len(err.Error()) > bound ||
+					!strings.Contains(err.Error(), opens) {
+					t.Errorf("%s: an error of %d bytes; want ErrInvalid in under %d, quoting how the text opens",
+						name, len(fmt.Sprint(err)), bound)
+				}
+
+				var into digest.Digest
+
+				err = into.UnmarshalText([]byte(text))
+				if !errors.Is(err, digest.ErrInvalid) || len(fmt.Sprint(err)) > bound {
+					t.Errorf("%s, decoded: an error of %d bytes", name, len(fmt.Sprint(err)))
+				}
+			}
+
+			opens := strings.TrimSuffix(fmt.Sprintf("%q", megabyte[:32]), `"`)
+
+			_, err := digest.New(digest.Algorithm(megabyte), nil)
+			if !errors.Is(err, digest.ErrInvalid) || len(err.Error()) > bound || !strings.Contains(err.Error(), opens) {
+				t.Errorf("New under a megabyte of name: an error of %d bytes", len(fmt.Sprint(err)))
+			}
+
+			defer func() {
+				if said := fmt.Sprint(recover()); len(said) > bound || !strings.Contains(said, opens) {
+					t.Errorf("NewHash under a megabyte of name panicked with %d bytes", len(said))
+				}
+			}()
+
+			digest.Algorithm(megabyte).NewHash()
+		})
 	}
-
-	_, err := digest.New(digest.Algorithm(megabyte), nil)
-	if !errors.Is(err, digest.ErrInvalid) || len(err.Error()) > bound {
-		t.Errorf("New under a megabyte of name: an error of %d bytes", len(fmt.Sprint(err)))
-	}
-
-	defer func() {
-		if said := fmt.Sprint(recover()); len(said) > bound || !strings.Contains(said, megabyte[:32]) {
-			t.Errorf("NewHash under a megabyte of name panicked with %d bytes", len(said))
-		}
-	}()
-
-	digest.Algorithm(megabyte).NewHash()
 }
 
 // TestAShortRefusalQuotesItAll: what is no longer than a digest is whole in
