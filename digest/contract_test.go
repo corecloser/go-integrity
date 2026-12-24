@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"crypto/sha512"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -233,7 +235,8 @@ func TestADigestIsAValue(t *testing.T) {
 }
 
 // TestADigestTravelsAsItsText: through an encoder that knows nothing of it,
-// there and back, and no digest as the empty text.
+// there and back, and no digest as the empty text, under both of the standard
+// library's JSON encoders.
 func TestADigestTravelsAsItsText(t *testing.T) {
 	t.Parallel()
 
@@ -248,39 +251,106 @@ func TestADigestTravelsAsItsText(t *testing.T) {
 		Named:   map[digest.Digest]string{digest.BLAKE3256.Of(nil): "nothing"},
 	}
 
-	written, err := json.Marshal(sent)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	const want = `{"content":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",` +
 		`"absent":"",` +
 		`"named":{"blake3-256:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262":"nothing"}}`
-	if string(written) != want {
-		t.Errorf("written as %s, want %s", written, want)
-	}
 
-	var read record
-	if err = json.Unmarshal(written, &read); err != nil {
-		t.Fatal(err)
-	}
+	for name, encoder := range map[string]struct {
+		marshal   func(any) ([]byte, error)
+		unmarshal func([]byte, any) error
+	}{
+		"encoding/json": {json.Marshal, json.Unmarshal},
+		"encoding/json/v2": {
+			func(in any) ([]byte, error) { return jsonv2.Marshal(in) },
+			func(in []byte, out any) error { return jsonv2.Unmarshal(in, out) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	if read.Content != sent.Content || !read.Absent.IsZero() || read.Named[digest.BLAKE3256.Of(nil)] != "nothing" {
-		t.Errorf("read back as %+v", read)
-	}
+			written, err := encoder.marshal(sent)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	// Text that is no digest fails the decoding, and leaves what was there.
-	kept := sent.Content
+			if string(written) != want {
+				t.Errorf("written as %s, want %s", written, want)
+			}
 
-	err = json.Unmarshal([]byte(`{"content":"sha256:ABC"}`), &struct {
-		Content *digest.Digest `json:"content"`
-	}{&kept})
-	if !errors.Is(err, digest.ErrInvalid) || kept != sent.Content {
-		t.Errorf("decoding what is no digest: %v, leaving %q", err, kept)
+			var read record
+			if err = encoder.unmarshal(written, &read); err != nil {
+				t.Fatal(err)
+			}
+
+			if read.Content != sent.Content || !read.Absent.IsZero() ||
+				read.Named[digest.BLAKE3256.Of(nil)] != "nothing" {
+				t.Errorf("read back as %+v", read)
+			}
+
+			// Text that is no digest fails the decoding, and leaves what was there.
+			kept := sent.Content
+
+			err = encoder.unmarshal([]byte(`{"content":"sha256:ABC"}`), &struct {
+				Content *digest.Digest `json:"content"`
+			}{&kept})
+			if !errors.Is(err, digest.ErrInvalid) || kept != sent.Content {
+				t.Errorf("decoding what is no digest: %v, leaving %q", err, kept)
+			}
+		})
 	}
 
 	// The empty text is no digest, over whatever was there.
-	if err = kept.UnmarshalText(nil); err != nil || !kept.IsZero() {
+	kept := sent.Content
+	if err := kept.UnmarshalText(nil); err != nil || !kept.IsZero() {
 		t.Errorf("the empty text: %v, leaving %q", err, kept)
+	}
+}
+
+// TestADigestAppendsItsText: what MarshalText writes, after what the buffer
+// holds and in the buffer's own room when it has it.
+func TestADigestAppendsItsText(t *testing.T) {
+	t.Parallel()
+
+	const held = "held:"
+
+	for _, named := range []digest.Digest{{}, digest.MD5.Of(nil), digest.BLAKE2b512.Of([]byte("abc"))} {
+		marshalled, err := named.MarshalText()
+		if err != nil || string(marshalled) != named.String() {
+			t.Fatalf("MarshalText of %q = %q, %v", named, marshalled, err)
+		}
+
+		// A buffer with no room: what it held is neither moved nor written.
+		full := slices.Clip([]byte(held))
+
+		appended, err := named.AppendText(full)
+		if err != nil || string(appended) != held+string(marshalled) || string(full) != held {
+			t.Errorf("AppendText of %q to a full buffer = %q, %v, leaving %q", named, appended, err, full)
+		}
+
+		// A buffer with room: the text is written there, and nowhere else.
+		roomy := append(make([]byte, 0, 256), held...)
+
+		appended, err = named.AppendText(roomy)
+		if err != nil || string(appended) != held+string(marshalled) ||
+			string(roomy[:len(held)+len(marshalled)]) != held+string(marshalled) {
+			t.Errorf("AppendText of %q to a buffer with room = %q, %v", named, appended, err)
+		}
+	}
+
+	if appended, err := (digest.Digest{}).AppendText(nil); err != nil || appended != nil {
+		t.Errorf("AppendText of no digest to no buffer = %q, %v; want nothing", appended, err)
+	}
+}
+
+// TestADigestAppendsWithoutAllocating: a buffer with room is all AppendText
+// needs.
+//
+//nolint:paralleltest // testing.AllocsPerRun panics in a parallel test.
+func TestADigestAppendsWithoutAllocating(t *testing.T) {
+	named := digest.BLAKE2b512.Of([]byte("abc"))
+	roomy := make([]byte, 0, 256)
+
+	if allocated := testing.AllocsPerRun(100, func() { _, _ = named.AppendText(roomy) }); allocated != 0 {
+		t.Errorf("AppendText to a buffer with room allocated %v times", allocated)
 	}
 }

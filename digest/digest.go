@@ -120,7 +120,21 @@ func (d Digest) IsZero() bool {
 // through every encoder that honours encoding.TextMarshaler. No digest
 // travels as the empty text.
 func (d Digest) MarshalText() ([]byte, error) {
-	return []byte(d.String()), nil
+	return d.AppendText(make([]byte, 0, len(d.algorithm)+len(":")+len(d.hex)))
+}
+
+// AppendText appends [Digest.String] to text, for an encoder that honours
+// encoding.TextAppender and writes into a buffer of its own. No digest
+// appends nothing.
+func (d Digest) AppendText(text []byte) ([]byte, error) {
+	if d.IsZero() {
+		return text, nil
+	}
+
+	text = append(text, d.algorithm...)
+	text = append(text, ':')
+
+	return append(text, d.hex...), nil
 }
 
 // UnmarshalText is [Parse], and no digest for the empty text, so that an
