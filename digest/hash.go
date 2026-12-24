@@ -6,7 +6,8 @@ import (
 )
 
 // Hash computes the digest of the content written to it. An
-// [Algorithm.NewHash] makes one; it is not for several goroutines at once.
+// [Algorithm.NewHash] makes one, and the zero value is none: its methods
+// panic. It is not for several goroutines at once.
 type Hash struct {
 	algorithm Algorithm
 	state     hash.Hash

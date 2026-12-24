@@ -9,7 +9,7 @@ import (
 )
 
 // longest is the length of the longest digest's text.
-const longest = len(BLAKE2b512) + len(":") + 2*MaxSize
+const longest = len(BLAKE2b512) + len(":") + 2*maxSize
 
 // ErrInvalid is the error of [Parse], [New] and [Digest.UnmarshalText] for
 // what is not a digest.

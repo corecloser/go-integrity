@@ -29,8 +29,8 @@ const (
 	BLAKE3256  Algorithm = "blake3-256"
 )
 
-// MaxSize is the size in bytes of the longest hash an algorithm makes.
-const MaxSize = sha512.Size
+// maxSize is the size in bytes of the longest hash an algorithm makes.
+const maxSize = sha512.Size
 
 // Size is the size in bytes of the algorithm's hash, and 0 for what is no
 // algorithm.
