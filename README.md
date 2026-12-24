@@ -45,7 +45,8 @@ what is no algorithm.
 The algorithms are SHA-256, SHA-384, SHA-512, BLAKE2b-256, BLAKE2b-512 and
 BLAKE3-256, and MD5 and SHA-1 for content someone else already named with
 them: neither resists a collision made on purpose. Which of them a program
-accepts is the program's to say, with `Digest.Algorithm`.
+accepts is the program's to say, with `Digest.Algorithm`. A buffer of
+`digest.MaxSize` bytes holds the hash of any of them.
 
 Whether the publisher a program pins signed that content is
 [go-trust](https://github.com/corecloser/go-trust)'s, one package for each scheme a

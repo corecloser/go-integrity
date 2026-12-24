@@ -86,6 +86,32 @@ func TestEveryAlgorithmHashesAsItsOwnToolsDo(t *testing.T) {
 	}
 }
 
+// TestMaxSizeIsTheLongestHash: every algorithm's hash fits in MaxSize bytes,
+// and one fills them.
+func TestMaxSizeIsTheLongestHash(t *testing.T) {
+	t.Parallel()
+
+	longest := 0
+
+	for _, known := range every {
+		hashed := known.algorithm.Of(nil).Bytes()
+		if len(hashed) > digest.MaxSize {
+			t.Errorf("%s hashes to %d bytes, past MaxSize %d", known.algorithm, len(hashed), digest.MaxSize)
+		}
+
+		var held [digest.MaxSize]byte
+		if copied := copy(held[:], hashed); copied != known.algorithm.Size() {
+			t.Errorf("%d bytes of %s held, want %d", copied, known.algorithm, known.algorithm.Size())
+		}
+
+		longest = max(longest, len(hashed))
+	}
+
+	if longest != digest.MaxSize {
+		t.Errorf("the longest hash is %d bytes, and MaxSize %d", longest, digest.MaxSize)
+	}
+}
+
 // pattern is the content BLAKE3's specification hashes in its test vectors:
 // the bytes 0 to 250, over and over.
 func pattern(length int) []byte {
