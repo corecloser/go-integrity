@@ -7,9 +7,9 @@ names it.
 
 `digest` names content by its hash. A `Digest` is an algorithm and a hash,
 written `sha256:` and the hash in lowercase hexadecimal. It is a value: two
-digests of the same content are equal with `==`, one is a map's key, the zero
-value is no digest, and it travels as its text through JSON, TOML and every
-encoder that honours `encoding.TextMarshaler`.
+digests of the same content under the same algorithm are equal with `==`, one
+is a map's key, the zero value is no digest, and it travels as its text
+through JSON, TOML and every encoder that honours `encoding.TextMarshaler`.
 
 ```go
 import "go.farcloser.world/integrity/digest"
