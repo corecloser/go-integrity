@@ -1,6 +1,7 @@
 package digest
 
 import (
+	"crypto/fips140"
 	"crypto/md5"  // #nosec G501 -- content others published under MD5 is still named, and checked, by it
 	"crypto/sha1" // #nosec G505 -- content others published under SHA-1 is still named, and checked, by it
 	"crypto/sha256"
@@ -17,7 +18,11 @@ import (
 type Algorithm string
 
 // The algorithms. MD5 and SHA-1 are here for content someone else already
-// named with them: neither resists a collision made on purpose.
+// named with them: neither resists a collision made on purpose. Neither is an
+// algorithm while [fips140.Enforced] is true, in a program run with
+// GODEBUG=fips140=only. Inside [fips140.WithoutEnforcement] both are, and a
+// Hash or a Digest of either made there is used there: outside it is of no
+// algorithm.
 const (
 	MD5        Algorithm = "md5"
 	SHA1       Algorithm = "sha1"
@@ -55,6 +60,12 @@ func (a Algorithm) Of(content []byte) Digest {
 // spec is what the package knows of an algorithm: the size of its hash and
 // how one starts, and nothing for what is no algorithm.
 func (a Algorithm) spec() (int, func() hash.Hash) {
+	// Under that mode crypto/md5 and crypto/sha1 still make a hash, whose Write
+	// fails and whose Sum panics.
+	if (a == MD5 || a == SHA1) && fips140.Enforced() {
+		return 0, nil
+	}
+
 	switch a {
 	case MD5:
 		return md5.Size, md5.New // #nosec G401 -- see the import
