@@ -2,6 +2,7 @@ package digest_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"go.farcloser.world/integrity/digest"
@@ -38,7 +39,8 @@ func TestParseRefusesEveryByteThatIsNoLowercaseDigit(t *testing.T) {
 }
 
 // TestTheZeroHashPanics: a Hash that no NewHash made is none, as its
-// documentation says, and says so loudly.
+// documentation says, and says so loudly and in its own words: a panic of the
+// runtime's, for a read through nil, is not what it promises.
 func TestTheZeroHashPanics(t *testing.T) {
 	t.Parallel()
 
@@ -46,17 +48,20 @@ func TestTheZeroHashPanics(t *testing.T) {
 		"Write":  func(none *digest.Hash) { _, _ = none.Write([]byte("abc")) },
 		"Digest": func(none *digest.Hash) { _ = none.Digest() },
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		for which, none := range map[string]*digest.Hash{"the zero Hash": new(digest.Hash), "a nil Hash": nil} {
+			t.Run(name+" on "+which, func(t *testing.T) {
+				t.Parallel()
 
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s on the zero Hash did not panic", name)
-				}
-			}()
+				defer func() {
+					caught := recover()
+					if said, own := caught.(string); !own || !strings.HasPrefix(said, "digest: ") {
+						t.Errorf("%s on %s ended with %v, and not with a panic of the package's", name, which, caught)
+					}
+				}()
 
-			call(new(digest.Hash))
-		})
+				call(none)
+			})
+		}
 	}
 }
 
